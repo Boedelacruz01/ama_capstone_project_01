@@ -1,0 +1,72 @@
+name: ama_capstone_project_01
+description: "A new Flutter project."
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.5
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  cupertino_icons: ^1.0.8
+  flutter_bloc: ^8.0.1
+  equatable: ^2.0.3
+  flutter_native_splash: ^2.4.7
+  # firebase_core: ^5.2.0
+  # firebase_ai: ^5.2.0
+  flutter_edge_ai: ^2.6.0
+  flutter_edge_ai_litertlm: ^1.15.0
+  # firebase_auth: ^7.0.1
+  # cloud_firestore: ^7.1.0
+  # firebase_storage: ^14.0.1
+  # firebase_messaging: ^17.0.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+  flutter_lints: ^6.0.0
+  
+  # Launcher icons generator package
+  flutter_launcher_icons: ^0.13.1
+
+# Launcher Icon Configuration
+flutter_launcher_icons:
+  android: "launcher_icon"
+  ios: true
+  image_path: "assets/images/amau_connect_icon.png"
+  min_sdk_android: 21
+
+# Native Splash Screen Configuration (Eliminates Black Startup Screen)
+flutter_native_splash:
+  android: true
+  ios: true
+  web: false
+  color: "#7E102C"
+  color_dark: "#7E102C"
+  image: "assets/images/amau_connect_icon.png"
+  image_dark: "assets/images/amau_connect_icon.png"
+
+  # Required for Android 12+ SplashScreen API
+  android_12:
+    color: "#7E102C"
+    color_dark: "#7E102C"
+    image: "assets/images/amau_connect_icon.png"
+    image_dark: "assets/images/amau_connect_icon.png"
+    icon_background_color: "#7E102C"
+    icon_background_color_dark: "#7E102C"
+
+# Specific to Flutter packages
+flutter:
+  uses-material-design: true
+
+  # Asset declaration for app images
+  assets:
+    - assets/images/
+    - assets/images/amau_connect_icon.png
