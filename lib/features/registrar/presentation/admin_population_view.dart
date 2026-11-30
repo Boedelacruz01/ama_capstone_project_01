@@ -1,16 +1,16 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter/services.dart';
 import '../../../core/theme/app_theme.dart';
 import '../cubit/registrar_cubit.dart';
 import '../models/registrar_models.dart';
+import 'student_directory_screen.dart';
 
 class AdminPopulationView extends StatelessWidget {
   final bool isFacultyReadOnly;
 
-  const AdminPopulationView({
-    super.key,
-    this.isFacultyReadOnly = false,
-  });
+  const AdminPopulationView({super.key, this.isFacultyReadOnly = false});
 
   @override
   Widget build(BuildContext context) {
@@ -18,8 +18,10 @@ class AdminPopulationView extends StatelessWidget {
       builder: (context, state) {
         final displayedPopulations = isFacultyReadOnly
             ? state.populations
-                .where((p) => ['BSIT', 'BSCS', 'BSCpE'].contains(p.programCode))
-                .toList()
+                  .where(
+                    (p) => ['BSIT', 'BSCS', 'BSCpE'].contains(p.programCode),
+                  )
+                  .toList()
             : state.populations;
 
         return ListView(
@@ -99,7 +101,29 @@ class AdminPopulationView extends StatelessWidget {
 
             const SizedBox(height: 12),
 
-            // Toggle Between USN Population & Document Request Queue (Registrar Admin only)
+            if (!isFacultyReadOnly) ...[
+              Card(
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.manage_accounts_outlined,
+                    color: AppColors.amaMaroon,
+                  ),
+                  title: const Text('Approved Student Directory'),
+                  subtitle: const Text(
+                    'Add, update, deactivate, or remove approved USNs',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const StudentDirectoryScreen(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+
+            // Registrar-only tools for population, requests, and clearance.
             if (!isFacultyReadOnly) ...[
               Row(
                 children: [
@@ -156,23 +180,80 @@ class AdminPopulationView extends StatelessWidget {
                           context.read<RegistrarCubit>().setAdminSubTab(1),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ChoiceChip(
+                      label: Center(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'Clearance (${state.clearanceItems.length})',
+                            maxLines: 1,
+                            softWrap: false,
+                          ),
+                        ),
+                      ),
+                      selected: state.adminSubTab == 2,
+                      showCheckmark: false,
+                      selectedColor: AppColors.amaMaroon,
+                      backgroundColor: Colors.white,
+                      labelStyle: TextStyle(
+                        color: state.adminSubTab == 2
+                            ? Colors.white
+                            : Colors.black87,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      onSelected: (_) =>
+                          context.read<RegistrarCubit>().setAdminSubTab(2),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 12),
             ],
+
+            if (!isFacultyReadOnly && state.adminSubTab == 0)
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: () => _showPopulationDialog(context),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add program'),
+                ),
+              ),
 
             if (isFacultyReadOnly || state.adminSubTab == 0)
               ...displayedPopulations.map(
                 (pop) => _PopulationBreakdownCard(
                   population: pop,
                   campusTotal: state.totalCampusStudents,
+                  isReadOnly: isFacultyReadOnly,
                   onTap: () => _openProgramRosterSheet(context, pop),
+                  onEdit: () => _showPopulationDialog(context, pop),
+                  onDelete: () => _deletePopulation(context, pop),
                 ),
               )
-            else
+            else if (state.adminSubTab == 1)
               ...state.requests.map(
                 (req) => _AdminRequestActionCard(request: req),
+              )
+            else ...[
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.icon(
+                  onPressed: () => _showClearanceDialog(context),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Add clearance'),
+                ),
               ),
+              ...state.clearanceItems.map(
+                (item) => _ClearanceAdminCard(
+                  item: item,
+                  onEdit: () => _showClearanceDialog(context, item),
+                  onDelete: () => _deleteClearance(context, item),
+                ),
+              ),
+            ],
 
             const SizedBox(height: 16),
           ],
@@ -195,23 +276,280 @@ class AdminPopulationView extends StatelessWidget {
       builder: (_) => _ProgramRosterBottomSheet(population: population),
     );
   }
+
+  Future<void> _showPopulationDialog(
+    BuildContext context, [
+    CoursePopulationModel? population,
+  ]) async {
+    final formKey = GlobalKey<FormState>();
+    final codeController = TextEditingController(
+      text: population?.programCode ?? '',
+    );
+    final nameController = TextEditingController(
+      text: population?.programName ?? '',
+    );
+    final yearControllers = [
+      TextEditingController(text: '${population?.firstYear ?? 0}'),
+      TextEditingController(text: '${population?.secondYear ?? 0}'),
+      TextEditingController(text: '${population?.thirdYear ?? 0}'),
+      TextEditingController(text: '${population?.fourthYear ?? 0}'),
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          population == null ? 'Add program population' : 'Edit population',
+        ),
+        content: Form(
+          key: formKey,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextFormField(
+                  controller: codeController,
+                  enabled: population == null,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(labelText: 'Program code'),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Enter a program code.'
+                      : null,
+                ),
+                TextFormField(
+                  controller: nameController,
+                  decoration: const InputDecoration(labelText: 'Program name'),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'Enter a program name.'
+                      : null,
+                ),
+                for (var index = 0; index < yearControllers.length; index++)
+                  TextFormField(
+                    controller: yearControllers[index],
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: InputDecoration(
+                      labelText: index < 2 && codeController.text == 'SHS'
+                          ? 'Grade ${11 + index} count'
+                          : 'Year ${index + 1} count',
+                    ),
+                    validator: (value) => int.tryParse(value ?? '') == null
+                        ? 'Enter a valid non-negative count.'
+                        : null,
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              if (!formKey.currentState!.validate()) return;
+              final item = CoursePopulationModel(
+                programCode: codeController.text.trim().toUpperCase(),
+                programName: nameController.text.trim(),
+                firstYear: int.parse(yearControllers[0].text),
+                secondYear: int.parse(yearControllers[1].text),
+                thirdYear: int.parse(yearControllers[2].text),
+                fourthYear: int.parse(yearControllers[3].text),
+              );
+              final saved = await context.read<RegistrarCubit>().savePopulation(
+                item,
+              );
+              if (saved && dialogContext.mounted) {
+                Navigator.pop(dialogContext);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    codeController.dispose();
+    nameController.dispose();
+    for (final controller in yearControllers) {
+      controller.dispose();
+    }
+  }
+
+  Future<void> _deletePopulation(
+    BuildContext context,
+    CoursePopulationModel population,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete population?'),
+        content: Text(
+          'Remove ${population.programName} from the population list?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await context.read<RegistrarCubit>().deletePopulation(
+        population.programCode,
+      );
+    }
+  }
+
+  Future<void> _showClearanceDialog(
+    BuildContext context, [
+    ClearanceItemModel? existing,
+  ]) async {
+    final formKey = GlobalKey<FormState>();
+    final usnController = TextEditingController(text: existing?.studentUsn);
+    final officeController = TextEditingController(text: existing?.officeName);
+    final remarksController = TextEditingController(text: existing?.remarks);
+    var isCleared = existing?.isCleared ?? false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: Text(
+            existing == null ? 'Add clearance record' : 'Edit clearance',
+          ),
+          content: Form(
+            key: formKey,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: usnController,
+                    enabled: existing == null,
+                    keyboardType: TextInputType.number,
+                    inputFormatters: [
+                      FilteringTextInputFormatter.digitsOnly,
+                      LengthLimitingTextInputFormatter(11),
+                    ],
+                    decoration: const InputDecoration(labelText: 'Student USN'),
+                    validator: (value) =>
+                        value == null ||
+                            !RegExp(r'^\d{11}$').hasMatch(value.trim())
+                        ? 'Enter an 11-digit USN.'
+                        : null,
+                  ),
+                  TextFormField(
+                    controller: officeController,
+                    decoration: const InputDecoration(labelText: 'Office'),
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Enter an office name.'
+                        : null,
+                  ),
+                  TextFormField(
+                    controller: remarksController,
+                    decoration: const InputDecoration(labelText: 'Remarks'),
+                    maxLines: 2,
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Cleared'),
+                    value: isCleared,
+                    onChanged: (value) =>
+                        setDialogState(() => isCleared = value),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                final item = ClearanceItemModel(
+                  id: existing?.id ?? '',
+                  studentUid: existing?.studentUid ?? '',
+                  studentUsn: usnController.text.trim(),
+                  officeName: officeController.text.trim(),
+                  remarks: remarksController.text.trim(),
+                  isCleared: isCleared,
+                );
+                final saved = await context
+                    .read<RegistrarCubit>()
+                    .saveClearance(item);
+                if (saved && dialogContext.mounted) {
+                  Navigator.pop(dialogContext);
+                }
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    usnController.dispose();
+    officeController.dispose();
+    remarksController.dispose();
+  }
+
+  Future<void> _deleteClearance(
+    BuildContext context,
+    ClearanceItemModel item,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete clearance record?'),
+        content: Text(
+          '${item.officeName} clearance for ${item.studentUsn} will be removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      await context.read<RegistrarCubit>().deleteClearance(item.id);
+    }
+  }
 }
 
 class _PopulationBreakdownCard extends StatelessWidget {
   final CoursePopulationModel population;
   final int campusTotal;
+  final bool isReadOnly;
   final VoidCallback onTap;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
 
   const _PopulationBreakdownCard({
     required this.population,
     required this.campusTotal,
+    required this.isReadOnly,
     required this.onTap,
+    required this.onEdit,
+    required this.onDelete,
   });
 
   @override
   Widget build(BuildContext context) {
-    final ratio =
-        campusTotal == 0 ? 0.0 : population.totalEnrolled / campusTotal;
+    final ratio = campusTotal == 0
+        ? 0.0
+        : population.totalEnrolled / campusTotal;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -258,12 +596,22 @@ class _PopulationBreakdownCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    Icons.chevron_right,
-                    size: 18,
-                    color: Colors.grey[500],
-                  ),
+                  if (isReadOnly)
+                    Icon(Icons.chevron_right, size: 18, color: Colors.grey[500])
+                  else ...[
+                    IconButton(
+                      tooltip: 'Edit population',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onEdit,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete population',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onDelete,
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 8),
@@ -297,6 +645,48 @@ class _PopulationBreakdownCard extends StatelessWidget {
   }
 }
 
+class _ClearanceAdminCard extends StatelessWidget {
+  const _ClearanceAdminCard({
+    required this.item,
+    required this.onEdit,
+    required this.onDelete,
+  });
+
+  final ClearanceItemModel item;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      color: Colors.white,
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: Icon(
+          item.isCleared ? Icons.check_circle : Icons.pending_actions,
+          color: item.isCleared ? AppColors.successGreen : Colors.orange[800],
+        ),
+        title: Text('${item.officeName} • ${item.studentUsn}'),
+        subtitle: Text(
+          item.remarks.isEmpty
+              ? (item.isCleared ? 'Cleared' : 'Pending')
+              : item.remarks,
+        ),
+        trailing: PopupMenuButton<String>(
+          onSelected: (value) {
+            if (value == 'edit') onEdit();
+            if (value == 'delete') onDelete();
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 'edit', child: Text('Edit')),
+            PopupMenuItem(value: 'delete', child: Text('Delete')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _ProgramRosterBottomSheet extends StatefulWidget {
   final CoursePopulationModel population;
 
@@ -317,116 +707,10 @@ class _ProgramRosterBottomSheetState extends State<_ProgramRosterBottomSheet> {
     super.dispose();
   }
 
-  List<({String usn, String name, String level, String status})>
-      _sampleRecordsForProgram(String code) {
-    switch (code) {
-      case 'BSIT':
-        return const [
-          (
-            usn: '23001122334',
-            name: 'Juan Dela Cruz',
-            level: '3rd Year • BSIT 3A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '23009988776',
-            name: 'Sarah Delos Reyes',
-            level: '3rd Year • BSIT 3A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '23004455667',
-            name: 'Miguelito Torres',
-            level: '2nd Year • BSIT 2B',
-            status: 'Cleared',
-          ),
-          (
-            usn: '24001199228',
-            name: 'Angela Bautista',
-            level: '1st Year • BSIT 1A',
-            status: 'Cleared',
-          ),
-        ];
-      case 'BSCS':
-        return const [
-          (
-            usn: '23007711223',
-            name: 'Rafael Mendoza',
-            level: '3rd Year • BSCS 3A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '22003344551',
-            name: 'Clarissa Villanueva',
-            level: '4th Year • BSCS 4A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '24005566112',
-            name: 'Joshua Navarro',
-            level: '1st Year • BSCS 1A',
-            status: 'Cleared',
-          ),
-        ];
-      case 'BSCpE':
-        return const [
-          (
-            usn: '23006622119',
-            name: 'Patricia Gomez',
-            level: '3rd Year • BSCpE 3A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '22008811440',
-            name: 'Kevin Macapagal',
-            level: '4th Year • BSCpE 4A',
-            status: 'Cleared',
-          ),
-        ];
-      case 'SHS':
-        return const [
-          (
-            usn: '25001100221',
-            name: 'Sophia Marie Cruz',
-            level: 'Grade 12 • ICT-A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '26002211334',
-            name: 'Daniel Evangelista',
-            level: 'Grade 11 • STEM-B',
-            status: 'Cleared',
-          ),
-        ];
-      default:
-        return const [
-          (
-            usn: '23003311990',
-            name: 'Camille Soriano',
-            level: '3rd Year • BSA 3A',
-            status: 'Cleared',
-          ),
-          (
-            usn: '24007788991',
-            name: 'Lorenzo Ramos',
-            level: '2nd Year • BSBA 2A',
-            status: 'Cleared',
-          ),
-        ];
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final pop = widget.population;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final records = _sampleRecordsForProgram(pop.programCode).where((r) {
-      if (_query.isEmpty) return true;
-      final q = _query.toLowerCase();
-      return r.usn.contains(q) ||
-          r.name.toLowerCase().contains(q) ||
-          r.level.toLowerCase().contains(q);
-    }).toList();
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -509,102 +793,150 @@ class _ProgramRosterBottomSheetState extends State<_ProgramRosterBottomSheet> {
               ),
               const SizedBox(height: 12),
               Expanded(
-                child: records.isEmpty
-                    ? Center(
+                child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                  stream: FirebaseFirestore.instance
+                      .collection('users')
+                      .where('department', isEqualTo: pop.programCode)
+                      .snapshots(),
+                  builder: (context, snapshot) {
+                    if (snapshot.hasError) {
+                      return Center(
                         child: Text(
-                          'No matching USN found for "$_query"',
+                          'Could not load student roster: ${snapshot.error}',
+                          style: TextStyle(color: Colors.red.shade800),
+                        ),
+                      );
+                    }
+                    if (!snapshot.hasData) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final query = _query.toLowerCase();
+                    final students = (snapshot.data?.docs ?? [])
+                        .map((document) => document.data())
+                        .where(
+                          (student) =>
+                              student['role'] == 'student' &&
+                              student['isVerified'] == true,
+                        )
+                        .where((student) {
+                          final usn =
+                              student['usnOrEmployeeId'] as String? ?? '';
+                          final name = student['fullName'] as String? ?? '';
+                          final section =
+                              student['sectionOrTitle'] as String? ?? '';
+                          return query.isEmpty ||
+                              usn.contains(query) ||
+                              name.toLowerCase().contains(query) ||
+                              section.toLowerCase().contains(query);
+                        })
+                        .toList(growable: false);
+                    if (students.isEmpty) {
+                      return Center(
+                        child: Text(
+                          query.isEmpty
+                              ? 'No verified student accounts for ${pop.programCode}.'
+                              : 'No matching USN found for "$_query"',
                           style: TextStyle(color: Colors.grey[600]),
                         ),
-                      )
-                    : ListView.separated(
-                        itemCount: records.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 8),
-                        itemBuilder: (_, index) {
-                          final student = records[index];
-                          return Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.grey[50],
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey[200]!),
-                            ),
-                            child: Row(
-                              children: [
-                                CircleAvatar(
-                                  radius: 18,
-                                  backgroundColor: AppColors.amaMaroonLight,
+                      );
+                    }
+                    return ListView.separated(
+                      itemCount: students.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (_, index) {
+                        final student = students[index];
+                        final name =
+                            student['fullName'] as String? ?? 'Student';
+                        final usn =
+                            student['usnOrEmployeeId'] as String? ?? 'N/A';
+                        final section =
+                            student['sectionOrTitle'] as String? ??
+                            'Section N/A';
+                        return Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.grey[50],
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey[200]!),
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 18,
+                                backgroundColor: AppColors.amaMaroonLight,
+                                child: Text(
+                                  name.isEmpty ? 'S' : name[0].toUpperCase(),
+                                  style: const TextStyle(
+                                    color: AppColors.amaMaroon,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        name,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                    ),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.centerLeft,
+                                      child: Text(
+                                        'USN: $usn • $section',
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: Colors.grey[700],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE8F5E9),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
                                   child: Text(
-                                    student.name[0],
+                                    'Verified',
+                                    maxLines: 1,
+                                    softWrap: false,
                                     style: const TextStyle(
-                                      color: AppColors.amaMaroon,
+                                      fontSize: 11,
                                       fontWeight: FontWeight.bold,
+                                      color: AppColors.successGreen,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          student.name,
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 13.5,
-                                          ),
-                                        ),
-                                      ),
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          'USN: ${student.usn} • ${student.level}',
-                                          maxLines: 1,
-                                          softWrap: false,
-                                          style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: Colors.grey[700],
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFE8F5E9),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      student.status,
-                                      maxLines: 1,
-                                      softWrap: false,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppColors.successGreen,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ],
           ),

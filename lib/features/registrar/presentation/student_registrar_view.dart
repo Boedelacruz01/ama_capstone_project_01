@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../auth/cubit/auth_cubit.dart';
+import '../../auth/models/app_user_model.dart';
 import '../cubit/registrar_cubit.dart';
 import '../models/registrar_models.dart';
 
@@ -17,8 +19,10 @@ class StudentRegistrarView extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocBuilder<RegistrarCubit, RegistrarState>(
       builder: (context, state) {
+        final authState = context.watch<AuthCubit>().state;
+        final currentUser = authState is Authenticated ? authState.user : null;
         final myRequests = state.requests
-            .where((r) => r.studentUsn == '23001122334')
+            .where((request) => request.studentUid == currentUser?.uid)
             .toList();
 
         return ListView(
@@ -45,7 +49,7 @@ class StudentRegistrarView extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -58,14 +62,16 @@ class StudentRegistrarView extends StatelessWidget {
                         ),
                         SizedBox(height: 2),
                         Text(
-                          'USN: 23001122334 • Juan Dela Cruz',
+                          'USN: ${currentUser?.usnOrEmployeeId ?? 'N/A'} • ${currentUser?.fullName ?? 'Student'}',
                           style: TextStyle(color: Colors.grey, fontSize: 12),
                         ),
                       ],
                     ),
                   ),
                   ElevatedButton.icon(
-                    onPressed: () => _showNewRequestDialog(context),
+                    onPressed: currentUser == null
+                        ? null
+                        : () => _showNewRequestDialog(context, currentUser),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.amaMaroon,
                       foregroundColor: Colors.white,
@@ -198,7 +204,10 @@ class StudentRegistrarView extends StatelessWidget {
                 children: [
                   const Text(
                     'Trimester Clearance Status',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14.5,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   ...state.clearanceItems.map(
@@ -251,7 +260,7 @@ class StudentRegistrarView extends StatelessWidget {
     );
   }
 
-  void _showNewRequestDialog(BuildContext context) {
+  void _showNewRequestDialog(BuildContext context, AppUserModel user) {
     String selectedDoc = 'Certificate of Enrollment (COE)';
     final purposeCtrl = TextEditingController();
 
@@ -280,10 +289,7 @@ class StudentRegistrarView extends StatelessWidget {
                       .map(
                         (doc) => DropdownMenuItem(
                           value: doc,
-                          child: Text(
-                            doc,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: Text(doc, overflow: TextOverflow.ellipsis),
                         ),
                       )
                       .toList(),
@@ -312,11 +318,13 @@ class StudentRegistrarView extends StatelessWidget {
                 backgroundColor: AppColors.amaMaroon,
                 foregroundColor: Colors.white,
               ),
-              onPressed: () {
-                context.read<RegistrarCubit>().submitDocumentRequest(
-                      documentType: selectedDoc,
-                      purpose: purposeCtrl.text,
-                    );
+              onPressed: () async {
+                await context.read<RegistrarCubit>().submitDocumentRequest(
+                  user: user,
+                  documentType: selectedDoc,
+                  purpose: purposeCtrl.text,
+                );
+                if (!context.mounted) return;
                 Navigator.pop(dialogCtx);
               },
               child: const Text('Submit Request'),
@@ -415,34 +423,31 @@ class _StudentRequestCard extends StatelessWidget {
   final DocumentRequestModel request;
   final VoidCallback onOpenQr;
 
-  const _StudentRequestCard({
-    required this.request,
-    required this.onOpenQr,
-  });
+  const _StudentRequestCard({required this.request, required this.onOpenQr});
 
   @override
   Widget build(BuildContext context) {
     final (String label, Color bg, Color fg) = switch (request.status) {
       RequestStatus.submitted => (
-          'Submitted',
-          const Color(0xFFEEEEEE),
-          Colors.black87
-        ),
+        'Submitted',
+        const Color(0xFFEEEEEE),
+        Colors.black87,
+      ),
       RequestStatus.processing => (
-          'Processing',
-          const Color(0xFFFFF8E1),
-          const Color(0xFFEF6C00)
-        ),
+        'Processing',
+        const Color(0xFFFFF8E1),
+        const Color(0xFFEF6C00),
+      ),
       RequestStatus.readyForPickup => (
-          'Ready for Pickup',
-          const Color(0xFFE8F5E9),
-          AppColors.successGreen
-        ),
+        'Ready for Pickup',
+        const Color(0xFFE8F5E9),
+        AppColors.successGreen,
+      ),
       RequestStatus.claimed => (
-          'Claimed',
-          const Color(0xFFE3F2FD),
-          AppColors.virtualBlue
-        ),
+        'Claimed',
+        const Color(0xFFE3F2FD),
+        AppColors.virtualBlue,
+      ),
     };
 
     return Container(
@@ -537,14 +542,20 @@ class _DeterministicQrPainter extends CustomPainter {
         if (inTopLeft || inTopRight || inBottomLeft) {
           final lr = r % (gridSize - 4);
           final lc = c % (gridSize - 4);
-          fill = lr == 0 || lr == 3 || lc == 0 || lc == 3 || (lr == 1 && lc == 1);
+          fill =
+              lr == 0 || lr == 3 || lc == 0 || lc == 3 || (lr == 1 && lc == 1);
         } else {
           fill = ((hash + r * 17 + c * 23) % 3) == 0;
         }
 
         if (fill) {
           canvas.drawRect(
-            Rect.fromLTWH(c * cellSize, r * cellSize, cellSize - 1, cellSize - 1),
+            Rect.fromLTWH(
+              c * cellSize,
+              r * cellSize,
+              cellSize - 1,
+              cellSize - 1,
+            ),
             paint,
           );
         }

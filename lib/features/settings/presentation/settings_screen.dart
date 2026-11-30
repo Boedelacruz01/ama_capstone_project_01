@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/app_theme.dart';
@@ -13,11 +14,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  // Local AI Model Pack State
-  bool _offlineAiEnabled = true;
-  bool _isDownloadingModel = false;
-  String _selectedModel = 'Qwen3-0.6B (4-bit • 345 MB)';
-
   // Notification Preferences
   bool _notifyMandatoryAdvisories = true;
   bool _notifyScheduleShifts = true;
@@ -26,23 +22,79 @@ class _SettingsScreenState extends State<SettingsScreen> {
   // Admin / Registrar Controls
   String _activeTrimester = 'Trimester 2 • SY 2026–2027';
   bool _strictUsnVerification = true;
+  String? _settingsUid;
 
-  Future<void> _simulateModelDownload(String modelName) async {
-    setState(() {
-      _selectedModel = modelName;
-      _isDownloadingModel = true;
-    });
-    await Future.delayed(const Duration(milliseconds: 900));
+  Future<void> _loadSettings(String uid) async {
+    try {
+      final snapshot = await FirebaseFirestore.instance
+          .collection('userSettings')
+          .doc(uid)
+          .get();
+      final preferences = snapshot.data()?['notificationPreferences'];
+      if (mounted && preferences is Map<String, dynamic>) {
+        setState(() {
+          _notifyMandatoryAdvisories =
+              preferences['mandatoryAdvisories'] as bool? ?? true;
+          _notifyScheduleShifts =
+              preferences['scheduleShifts'] as bool? ?? true;
+          _notifyRegistrarUpdates =
+              preferences['registrarUpdates'] as bool? ?? true;
+        });
+      }
+      final campusSnapshot = await FirebaseFirestore.instance
+          .collection('campusSettings')
+          .doc('current')
+          .get();
+      final campusSettings = campusSnapshot.data();
+      if (mounted && campusSettings != null) {
+        setState(() {
+          _activeTrimester =
+              campusSettings['activeTrimester'] as String? ?? _activeTrimester;
+          _strictUsnVerification =
+              campusSettings['strictUsnVerification'] as bool? ??
+              _strictUsnVerification;
+        });
+      }
+    } on FirebaseException catch (error) {
+      _showSettingsError(error.message ?? 'Could not load your settings.');
+    }
+  }
+
+  Future<void> _saveNotificationPreferences() async {
+    final uid = _settingsUid;
+    if (uid == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('userSettings').doc(uid).set({
+        'notificationPreferences': {
+          'mandatoryAdvisories': _notifyMandatoryAdvisories,
+          'scheduleShifts': _notifyScheduleShifts,
+          'registrarUpdates': _notifyRegistrarUpdates,
+        },
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+    } on FirebaseException catch (error) {
+      _showSettingsError(error.message ?? 'Could not save your settings.');
+    }
+  }
+
+  Future<void> _saveCampusSetting(String field, Object value) async {
+    try {
+      await FirebaseFirestore.instance
+          .collection('campusSettings')
+          .doc('current')
+          .set({
+            field: value,
+            'updatedAt': FieldValue.serverTimestamp(),
+          }, SetOptions(merge: true));
+    } on FirebaseException catch (error) {
+      _showSettingsError(error.message ?? 'Could not save campus settings.');
+    }
+  }
+
+  void _showSettingsError(String message) {
     if (!mounted) return;
-    setState(() {
-      _isDownloadingModel = false;
-      _offlineAiEnabled = true;
-    });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$modelName verified & ready for offline use.'),
-        backgroundColor: AppColors.successGreen,
-      ),
+      SnackBar(content: Text(message), backgroundColor: Colors.red.shade800),
     );
   }
 
@@ -50,8 +102,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return BlocBuilder<AuthCubit, AuthState>(
       builder: (context, authState) {
-        final AppUserModel? user =
-            authState is Authenticated ? authState.user : null;
+        final AppUserModel? user = authState is Authenticated
+            ? authState.user
+            : null;
+        if (user != null && _settingsUid != user.uid) {
+          _settingsUid = user.uid;
+          _loadSettings(user.uid);
+        }
         final isRegistrar = user?.role == UserRole.registrar;
         final isFaculty = user?.role == UserRole.faculty;
 
@@ -145,7 +202,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                   const SizedBox(height: 12),
 
-                  // 2. On-Device Local AI Pack (All Roles)
+                  // 2. Firebase AI Assistant
                   Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
@@ -165,105 +222,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             const SizedBox(width: 8),
                             const Expanded(
                               child: Text(
-                                'On-Device Local AI Assistant',
+                                'Firebase AI Assistant',
                                 style: TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 15,
                                 ),
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: _offlineAiEnabled
-                                    ? const Color(0xFFE8F5E9)
-                                    : Colors.grey[200],
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                _offlineAiEnabled ? 'Downloaded' : 'Disabled',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: _offlineAiEnabled
-                                      ? AppColors.successGreen
-                                      : Colors.grey[700],
-                                ),
-                              ),
-                            ),
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(
-                          'Runs offline on your phone for unread class chat summaries and Registrar handbook Q&A without mobile data.',
+                        const Text(
+                          'Generated answers require an internet connection. '
+                          'Your prompt, up to 6 previous AMAU AI turns, and '
+                          'limited campus context are sent to Firebase AI. '
+                          'Private app chat messages and profile identifiers '
+                          'are excluded.',
                           style: TextStyle(
                             fontSize: 12.5,
-                            color: Colors.grey[700],
+                            color: Colors.grey,
                             height: 1.4,
                           ),
                         ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          activeThumbColor: AppColors.amaMaroon,
-                          title: const Text(
-                            'Enable Offline AI Features',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          value: _offlineAiEnabled,
-                          onChanged: (val) =>
-                              setState(() => _offlineAiEnabled = val),
-                        ),
-                        const Divider(height: 12),
-                        const Text(
-                          'Quantized Edge Model Weights',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black54,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        DropdownButtonFormField<String>(
-                          initialValue: _selectedModel,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'Qwen3-0.6B (4-bit • 345 MB)',
-                              child: Text(
-                                'Qwen3-0.6B (4-bit • 345 MB — Recommended)',
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: 'Gemma-3-1B (4-bit • 550 MB)',
-                              child: Text(
-                                'Gemma-3-1B (4-bit • 550 MB — High Accuracy)',
-                              ),
-                            ),
-                          ],
-                          onChanged: _isDownloadingModel
-                              ? null
-                              : (val) {
-                                  if (val != null) _simulateModelDownload(val);
-                                },
-                        ),
-                        if (_isDownloadingModel) ...[
-                          const SizedBox(height: 10),
-                          const LinearProgressIndicator(
-                            color: AppColors.amaMaroon,
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -296,8 +276,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             style: TextStyle(fontSize: 13.5),
                           ),
                           value: _notifyMandatoryAdvisories,
-                          onChanged: (val) =>
-                              setState(() => _notifyMandatoryAdvisories = val),
+                          onChanged: (val) {
+                            setState(() => _notifyMandatoryAdvisories = val);
+                            _saveNotificationPreferences();
+                          },
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -307,8 +289,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             style: TextStyle(fontSize: 13.5),
                           ),
                           value: _notifyScheduleShifts,
-                          onChanged: (val) =>
-                              setState(() => _notifyScheduleShifts = val),
+                          onChanged: (val) {
+                            setState(() => _notifyScheduleShifts = val);
+                            _saveNotificationPreferences();
+                          },
                         ),
                         SwitchListTile(
                           contentPadding: EdgeInsets.zero,
@@ -318,8 +302,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             style: TextStyle(fontSize: 13.5),
                           ),
                           value: _notifyRegistrarUpdates,
-                          onChanged: (val) =>
-                              setState(() => _notifyRegistrarUpdates = val),
+                          onChanged: (val) {
+                            setState(() => _notifyRegistrarUpdates = val);
+                            _saveNotificationPreferences();
+                          },
                         ),
                       ],
                     ),
@@ -388,6 +374,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               onChanged: (val) {
                                 if (val != null) {
                                   setState(() => _activeTrimester = val);
+                                  _saveCampusSetting('activeTrimester', val);
                                 }
                               },
                             ),
@@ -405,8 +392,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               style: TextStyle(fontSize: 11.5),
                             ),
                             value: _strictUsnVerification,
-                            onChanged: (val) =>
-                                setState(() => _strictUsnVerification = val),
+                            onChanged: isRegistrar
+                                ? (val) {
+                                    setState(
+                                      () => _strictUsnVerification = val,
+                                    );
+                                    _saveCampusSetting(
+                                      'strictUsnVerification',
+                                      val,
+                                    );
+                                  }
+                                : null,
                           ),
                         ],
                       ),

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../navigation/cubit/role_cubit.dart';
 import '../cubit/auth_cubit.dart';
 import 'usn_register_screen.dart';
 
@@ -13,13 +12,13 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _idController = TextEditingController();
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
 
   @override
   void dispose() {
-    _idController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -33,6 +32,14 @@ class _LoginScreenState extends State<LoginScreen> {
             SnackBar(
               content: Text(state.message),
               backgroundColor: Colors.red[800],
+            ),
+          );
+        } else if (state is AuthRegistrationPending) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Verify your email at ${state.email}, then sign in.',
+              ),
             ),
           );
         }
@@ -109,7 +116,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           const Text(
-                            'Sign in with your 11-Digit USN or Staff ID',
+                            'Sign in with your email address',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontWeight: FontWeight.w600,
@@ -119,19 +126,12 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           const SizedBox(height: 16),
                           TextField(
-                            controller: _idController,
+                            controller: _emailController,
+                            keyboardType: TextInputType.emailAddress,
                             decoration: InputDecoration(
-                              label: const FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerLeft,
-                                child: Text(
-                                  '11-Digit USN or Employee ID',
-                                  maxLines: 1,
-                                  softWrap: false,
-                                ),
-                              ),
-                              hintText: 'e.g. 23001122334',
-                              prefixIcon: const Icon(Icons.badge_outlined),
+                              labelText: 'Email address',
+                              hintText: 'name@ama.edu.ph',
+                              prefixIcon: const Icon(Icons.email_outlined),
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
                               ),
@@ -166,11 +166,11 @@ class _LoginScreenState extends State<LoginScreen> {
                               onPressed: isLoading
                                   ? null
                                   : () => context
-                                      .read<AuthCubit>()
-                                      .loginWithCredentials(
-                                        identifier: _idController.text,
-                                        password: _passwordController.text,
-                                      ),
+                                        .read<AuthCubit>()
+                                        .loginWithCredentials(
+                                          email: _emailController.text,
+                                          password: _passwordController.text,
+                                        ),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: AppColors.amaMaroon,
                                 foregroundColor: Colors.white,
@@ -207,7 +207,9 @@ class _LoginScreenState extends State<LoginScreen> {
                               );
                             },
                             style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: AppColors.amaMaroon),
+                              side: const BorderSide(
+                                color: AppColors.amaMaroon,
+                              ),
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 12,
                                 vertical: 12,
@@ -219,7 +221,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: const FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                'Verify & Register New USN Account',
+                                'Register an approved student USN',
                                 textAlign: TextAlign.center,
                                 maxLines: 1,
                                 softWrap: false,
@@ -229,69 +231,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                               ),
                             ),
-                          ),
-
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 14),
-                            child: Row(
-                              children: [
-                                Expanded(child: Divider()),
-                                Flexible(
-                                  flex: 0,
-                                  child: Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: 8),
-                                    child: FittedBox(
-                                      fit: BoxFit.scaleDown,
-                                      child: Text(
-                                        'Quick Role Demo (Defense / Interviews)',
-                                        maxLines: 1,
-                                        softWrap: false,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(child: Divider()),
-                              ],
-                            ),
-                          ),
-
-                          // 1-Tap Role Login Chips for Defense & Department Testing
-                          Row(
-                            children: [
-                              Expanded(
-                                child: _DemoRoleChip(
-                                  label: 'Student',
-                                  icon: Icons.school,
-                                  onTap: () => context
-                                      .read<AuthCubit>()
-                                      .loginWithDemoRole(UserRole.student),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: _DemoRoleChip(
-                                  label: 'Faculty',
-                                  icon: Icons.person_pin,
-                                  onTap: () => context
-                                      .read<AuthCubit>()
-                                      .loginWithDemoRole(UserRole.faculty),
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: _DemoRoleChip(
-                                  label: 'Registrar',
-                                  icon: Icons.account_balance,
-                                  onTap: () => context
-                                      .read<AuthCubit>()
-                                      .loginWithDemoRole(UserRole.registrar),
-                                ),
-                              ),
-                            ],
                           ),
                         ],
                       ),
@@ -303,52 +242,6 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         );
       },
-    );
-  }
-}
-
-class _DemoRoleChip extends StatelessWidget {
-  final String label;
-  final IconData icon;
-  final VoidCallback onTap;
-
-  const _DemoRoleChip({
-    required this.label,
-    required this.icon,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-        decoration: BoxDecoration(
-          color: AppColors.amaMaroonLight,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, size: 18, color: AppColors.amaMaroon),
-            const SizedBox(height: 2),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                label,
-                maxLines: 1,
-                softWrap: false,
-                style: const TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.amaMaroon,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

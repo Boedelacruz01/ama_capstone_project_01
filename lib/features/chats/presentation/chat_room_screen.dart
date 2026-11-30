@@ -34,12 +34,28 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
       builder: (context, role) {
         return BlocBuilder<ChatCubit, ChatState>(
           builder: (context, state) {
-            final channel = state.channels.firstWhere(
+            final channelIndex = state.channels.indexWhere(
               (c) => c.id == widget.channelId,
             );
+            if (channelIndex == -1) {
+              return Scaffold(
+                appBar: AppBar(
+                  backgroundColor: AppColors.amaMaroon,
+                  foregroundColor: Colors.white,
+                  title: const Text('Chat channel'),
+                ),
+                body: const Center(
+                  child: Text(
+                    'This channel is unavailable or has been removed.',
+                  ),
+                ),
+              );
+            }
+            final channel = state.channels[channelIndex];
 
             // Telegram-style Broadcast Rule: Only Faculty/Registrar can post in Broadcast channels
-            final canPost = channel.type != ChannelType.broadcast ||
+            final canPost =
+                channel.type != ChannelType.broadcast ||
                 role == UserRole.faculty ||
                 role == UserRole.registrar;
 
@@ -51,7 +67,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
               return msg.topic == state.selectedTopic;
             }).toList();
 
-            final hasSummary = state.summarizedChannelId == channel.id &&
+            final hasSummary =
+                state.summarizedChannelId == channel.id &&
                 state.activeAiSummary != null;
 
             return Scaffold(
@@ -89,9 +106,36 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                     child: TextButton.icon(
                       onPressed: state.isSummarizingAi
                           ? null
-                          : () => context
-                              .read<ChatCubit>()
-                              .summarizeUnreadWithLocalAi(channel),
+                          : () async {
+                              final shouldContinue = await showDialog<bool>(
+                                context: context,
+                                builder: (dialogContext) => AlertDialog(
+                                  title: const Text('Cloud AI summary'),
+                                  content: const Text(
+                                    'This sends the selected channel messages '
+                                    'to Firebase AI to generate a summary. '
+                                    'Continue?',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialogContext, false),
+                                      child: const Text('Cancel'),
+                                    ),
+                                    FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dialogContext, true),
+                                      child: const Text('Continue'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (shouldContinue == true && context.mounted) {
+                                await context
+                                    .read<ChatCubit>()
+                                    .summarizeUnreadWithFirebaseAi(channel);
+                              }
+                            },
                       style: TextButton.styleFrom(
                         backgroundColor: Colors.white.withValues(alpha: 0.16),
                         foregroundColor: Colors.white,
@@ -165,8 +209,22 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                           ),
                         ),
 
-                      // 2. Local AI Summary Result Card (Offline SLM Telemetry)
-                      if (state.isSummarizingAi || hasSummary)
+                      if (state.dataError != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                          child: Text(
+                            state.dataError!,
+                            style: const TextStyle(
+                              color: Colors.red,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+
+                      // 2. Firebase AI Summary
+                      if (state.isSummarizingAi ||
+                          hasSummary ||
+                          state.aiError != null)
                         Container(
                           margin: const EdgeInsets.fromLTRB(10, 8, 10, 2),
                           padding: const EdgeInsets.all(12),
@@ -174,10 +232,31 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                             color: const Color(0xFFF3E5F5),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: const Color(0xFF7B1FA2).withValues(alpha: 0.3),
+                              color: const Color(
+                                0xFF7B1FA2,
+                              ).withValues(alpha: 0.3),
                             ),
                           ),
-                          child: state.isSummarizingAi
+                          child: state.aiError != null
+                              ? Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.error_outline,
+                                      color: Colors.red,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        state.aiError!,
+                                        style: const TextStyle(
+                                          color: Colors.red,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : state.isSummarizingAi
                               ? const Row(
                                   children: [
                                     SizedBox(
@@ -191,7 +270,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                     SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
-                                        'Running on-device SLM (Qwen3-0.6B) offline...',
+                                        'Generating summary with Firebase AI...',
                                         style: TextStyle(
                                           fontSize: 12.5,
                                           fontWeight: FontWeight.w600,
@@ -214,7 +293,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                         SizedBox(width: 6),
                                         Expanded(
                                           child: Text(
-                                            'Offline AI Catch-Up Summary',
+                                            'Firebase AI Catch-Up Summary',
                                             style: TextStyle(
                                               fontWeight: FontWeight.bold,
                                               fontSize: 13,
@@ -223,7 +302,7 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                           ),
                                         ),
                                         Text(
-                                          'Offline • 42 tok/s',
+                                          'Cloud',
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.bold,
@@ -306,7 +385,8 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                     child: TextField(
                                       controller: _msgController,
                                       decoration: InputDecoration(
-                                        hintText: channel.type ==
+                                        hintText:
+                                            channel.type ==
                                                 ChannelType.broadcast
                                             ? 'Broadcast an official advisory...'
                                             : 'Message #${state.selectedTopic == 'All Topics' ? 'General' : state.selectedTopic}...',
@@ -315,12 +395,13 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                         isDense: true,
                                         contentPadding:
                                             const EdgeInsets.symmetric(
-                                          horizontal: 16,
-                                          vertical: 10,
-                                        ),
+                                              horizontal: 16,
+                                              vertical: 10,
+                                            ),
                                         border: OutlineInputBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(24),
+                                          borderRadius: BorderRadius.circular(
+                                            24,
+                                          ),
                                           borderSide: BorderSide.none,
                                         ),
                                       ),
@@ -335,13 +416,16 @@ class _ChatRoomScreenState extends State<ChatRoomScreen> {
                                         color: Colors.white,
                                         size: 18,
                                       ),
-                                      onPressed: () {
-                                        context.read<ChatCubit>().sendMessage(
+                                      onPressed: () async {
+                                        final sent = await context
+                                            .read<ChatCubit>()
+                                            .sendMessage(
                                               channelId: channel.id,
                                               text: _msgController.text,
-                                              currentRole: role,
                                             );
-                                        _msgController.clear();
+                                        if (sent && mounted) {
+                                          _msgController.clear();
+                                        }
                                       },
                                     ),
                                   ),
@@ -364,17 +448,14 @@ class _MessageBubble extends StatelessWidget {
   final ChatMessageModel message;
   final bool showTopicBadge;
 
-  const _MessageBubble({
-    required this.message,
-    required this.showTopicBadge,
-  });
+  const _MessageBubble({required this.message, required this.showTopicBadge});
 
   @override
   Widget build(BuildContext context) {
-    final align =
-        message.isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start;
-    final bubbleColor =
-        message.isMe ? AppColors.amaMaroon : Colors.white;
+    final align = message.isMe
+        ? CrossAxisAlignment.end
+        : CrossAxisAlignment.start;
+    final bubbleColor = message.isMe ? AppColors.amaMaroon : Colors.white;
     final textColor = message.isMe ? Colors.white : Colors.black87;
 
     return Padding(

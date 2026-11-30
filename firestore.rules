@@ -1,0 +1,450 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function verifiedUser() {
+      return signedIn() && userProfile().isVerified == true;
+    }
+
+    function staffUser() {
+      return verifiedUser() &&
+        (userProfile().role == 'faculty' || userProfile().role == 'registrar');
+    }
+
+    function registrarUser() {
+      return verifiedUser() && userProfile().role == 'registrar';
+    }
+
+    function approvedStudent(usn, email) {
+      let directoryRef =
+        /databases/$(database)/documents/studentDirectory/$(usn);
+      return exists(directoryRef) &&
+        get(directoryRef).data.active == true &&
+        get(directoryRef).data.email == email;
+    }
+
+    match /studentDirectory/{usn} {
+      allow get: if staffUser() ||
+        (signedIn() && request.auth.token.email == resource.data.email);
+      allow list: if registrarUser();
+      allow create, update: if registrarUser() &&
+        usn.matches('^[0-9]{11}$') &&
+        request.resource.data.keys().hasAll(['email', 'active']) &&
+        request.resource.data.keys().hasOnly([
+          'email',
+          'active',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        request.resource.data.email is string &&
+        request.resource.data.email.size() <= 254 &&
+        request.resource.data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        request.resource.data.active is bool &&
+        (!('createdAt' in request.resource.data) ||
+         request.resource.data.createdAt is timestamp) &&
+        (!('updatedAt' in request.resource.data) ||
+         request.resource.data.updatedAt is timestamp);
+      allow delete: if registrarUser();
+    }
+
+    match /loginIdentifiers/{identifier} {
+      allow read, write: if false;
+    }
+
+    match /authRateLimits/{attemptId} {
+      allow read, write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() &&
+        ((request.auth.uid == uid &&
+          request.auth.token.email_verified == true) ||
+         staffUser());
+      allow create: if signedIn() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly([
+          'uid',
+          'usnOrEmployeeId',
+          'fullName',
+          'email',
+          'role',
+          'department',
+          'sectionOrTitle',
+          'isVerified',
+          'createdAt'
+        ]) &&
+        request.resource.data.uid == uid &&
+        request.resource.data.role == 'student' &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.usnOrEmployeeId is string &&
+        request.resource.data.fullName is string &&
+        request.resource.data.department is string &&
+        request.resource.data.sectionOrTitle is string &&
+        request.resource.data.isVerified == false &&
+        approvedStudent(
+          request.resource.data.usnOrEmployeeId,
+          request.resource.data.email
+        );
+      allow update: if signedIn() &&
+        request.auth.uid == uid &&
+        request.auth.token.email_verified == true &&
+        resource.data.role == 'student' &&
+        resource.data.isVerified == false &&
+        request.resource.data.isVerified == true &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['isVerified']);
+      allow delete: if false;
+
+      match /devices/{tokenId} {
+        allow read, delete: if verifiedUser() && request.auth.uid == uid;
+        allow create, update: if verifiedUser() &&
+          request.auth.uid == uid &&
+          request.resource.data.keys().hasOnly(['token', 'updatedAt']) &&
+          request.resource.data.token is string &&
+          request.resource.data.token.size() <= 4096;
+      }
+    }
+
+    match /posts/{postId} {
+      allow read: if verifiedUser();
+      allow create: if verifiedUser() &&
+        request.resource.data.authorUid == request.auth.uid &&
+        request.resource.data.authorRole == userProfile().role &&
+        request.resource.data.keys().hasOnly([
+          'authorUid',
+          'authorName',
+          'authorRole',
+          'roleText',
+          'department',
+          'departmentTag',
+          'content',
+          'isOfficialAdvisory',
+          'attachedPhotoTitle',
+          'attachedPdfName',
+          'attachedPdfSize',
+          'poll',
+          'pageId',
+          'createdAt'
+        ]) &&
+        request.resource.data.content is string &&
+        request.resource.data.content.size() <= 10000 &&
+        request.resource.data.isOfficialAdvisory is bool &&
+        (!request.resource.data.isOfficialAdvisory || staffUser()) &&
+        (!('pageId' in request.resource.data) ||
+         (request.resource.data.pageId is string &&
+          request.resource.data.pageId in [
+            'registrar',
+            'deans_office',
+            'ssc',
+            'jpcs',
+            'guidance'
+          ] &&
+          request.resource.data.isOfficialAdvisory == true &&
+          staffUser()));
+      allow update: if false;
+      allow delete: if staffUser();
+
+      match /comments/{commentId} {
+        allow read: if verifiedUser();
+        allow create: if verifiedUser() &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.keys().hasOnly([
+            'authorUid',
+            'authorName',
+            'authorRole',
+            'content',
+            'createdAt'
+          ]) &&
+          request.resource.data.content is string &&
+          request.resource.data.content.size() <= 5000;
+        allow update, delete: if false;
+      }
+
+      match /likes/{uid} {
+        allow read: if verifiedUser();
+        allow create: if verifiedUser() &&
+          request.auth.uid == uid &&
+          request.resource.data.authorUid == uid;
+        allow delete: if verifiedUser() && request.auth.uid == uid;
+        allow update: if false;
+      }
+
+      match /acknowledgements/{uid} {
+        allow read: if verifiedUser();
+        allow create: if verifiedUser() &&
+          userProfile().role == 'student' &&
+          request.auth.uid == uid &&
+          request.resource.data.authorUid == uid;
+        allow delete: if verifiedUser() &&
+          userProfile().role == 'student' &&
+          request.auth.uid == uid;
+        allow update: if false;
+      }
+
+      match /pollVotes/{uid} {
+        allow read: if verifiedUser();
+        allow create, update: if verifiedUser() &&
+          request.auth.uid == uid &&
+          request.resource.data.keys().hasOnly(['optionId', 'updatedAt']) &&
+          request.resource.data.optionId is string;
+        allow delete: if verifiedUser() && request.auth.uid == uid;
+      }
+
+      match /shares/{shareId} {
+        allow read: if verifiedUser();
+        allow create: if verifiedUser() &&
+          request.resource.data.authorUid == request.auth.uid &&
+          request.resource.data.keys().hasOnly(['authorUid', 'createdAt']);
+        allow update, delete: if false;
+      }
+    }
+
+    match /channels/{channelId} {
+      allow read: if verifiedUser() &&
+        (resource.data.visibility == 'campus' ||
+         resource.data.type == 'broadcast' ||
+         request.auth.uid in resource.data.memberIds);
+      allow create: if staffUser() &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if staffUser() &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['title', 'subtitle', 'topics', 'memberIds', 'updatedAt']);
+      allow delete: if registrarUser();
+
+      match /messages/{messageId} {
+        function parentChannel() {
+          return get(/databases/$(database)/documents/channels/$(channelId)).data;
+        }
+
+        allow read: if verifiedUser() &&
+          (parentChannel().visibility == 'campus' ||
+           parentChannel().type == 'broadcast' ||
+           request.auth.uid in parentChannel().memberIds);
+        allow create: if verifiedUser() &&
+          request.resource.data.authorUid == request.auth.uid &&
+          (parentChannel().type != 'broadcast' || staffUser()) &&
+          (parentChannel().visibility == 'campus' ||
+           request.auth.uid in parentChannel().memberIds);
+        allow update, delete: if false;
+      }
+    }
+
+    match /courses/{courseId} {
+      allow read: if verifiedUser();
+      allow create: if staffUser() &&
+        (registrarUser() || request.resource.data.professorUid == request.auth.uid);
+      allow update: if staffUser() &&
+        (registrarUser() ||
+         (resource.data.professorUid == request.auth.uid &&
+          request.resource.data.professorUid == request.auth.uid));
+      allow delete: if registrarUser() ||
+        (staffUser() && resource.data.professorUid == request.auth.uid);
+
+      match /enrollments/{usn} {
+        function courseStaff() {
+          let course = get(
+            /databases/$(database)/documents/courses/$(courseId)
+          ).data;
+          return registrarUser() ||
+            (userProfile().role == 'faculty' &&
+             course.professorUid == request.auth.uid);
+        }
+
+        allow get: if verifiedUser() &&
+          (courseStaff() || userProfile().usnOrEmployeeId == usn);
+        allow list: if verifiedUser() && courseStaff();
+        allow create, update: if verifiedUser() &&
+          courseStaff() &&
+          usn.matches('^[0-9]{11}$') &&
+          exists(
+            /databases/$(database)/documents/studentDirectory/$(usn)
+          ) &&
+          get(
+            /databases/$(database)/documents/studentDirectory/$(usn)
+          ).data.active == true &&
+          request.resource.data.keys().hasOnly(['usn', 'createdAt']) &&
+          request.resource.data.usn == usn;
+        allow delete: if verifiedUser() && courseStaff();
+      }
+    }
+
+    match /registrarRequests/{requestId} {
+      allow read: if verifiedUser() &&
+        (resource.data.studentUid == request.auth.uid || registrarUser());
+      allow create: if verifiedUser() &&
+        request.resource.data.studentUid == request.auth.uid &&
+        request.resource.data.status == 'submitted' &&
+        request.resource.data.keys().hasOnly([
+          'studentUid',
+          'studentName',
+          'studentUsn',
+          'program',
+          'documentType',
+          'purpose',
+          'referenceCode',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]);
+      allow update: if registrarUser() &&
+        request.resource.data.status in [
+          'submitted',
+          'processing',
+          'readyForPickup',
+          'claimed'
+        ] &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'updatedAt']);
+      allow delete: if registrarUser();
+    }
+
+    match /coursePopulations/{programCode} {
+      allow read: if verifiedUser();
+      allow create, update: if registrarUser() &&
+        request.resource.data.keys().hasOnly([
+          'programCode',
+          'programName',
+          'firstYear',
+          'secondYear',
+          'thirdYear',
+          'fourthYear',
+          'updatedAt'
+        ]) &&
+        request.resource.data.programCode == programCode &&
+        request.resource.data.firstYear is int &&
+        request.resource.data.secondYear is int &&
+        request.resource.data.thirdYear is int &&
+        request.resource.data.fourthYear is int;
+      allow delete: if registrarUser();
+    }
+
+    match /clearanceItems/{itemId} {
+      allow read: if verifiedUser() &&
+        (resource.data.studentUid == request.auth.uid || registrarUser());
+      allow create, update: if registrarUser() &&
+        request.resource.data.keys().hasOnly([
+          'studentUid',
+          'studentUsn',
+          'officeName',
+          'remarks',
+          'isCleared',
+          'updatedAt'
+        ]) &&
+        request.resource.data.studentUid is string &&
+        request.resource.data.studentUsn is string &&
+        request.resource.data.officeName is string &&
+        request.resource.data.remarks is string &&
+        request.resource.data.isCleared is bool;
+      allow delete: if registrarUser();
+    }
+
+    match /campusPages/{pageId} {
+      allow read: if verifiedUser();
+      allow create, update: if staffUser() &&
+        request.resource.data.keys().hasOnly([
+          'name',
+          'category',
+          'location',
+          'officeHours',
+          'description',
+          'followerCount',
+          'updatedAt'
+        ]);
+      allow delete: if registrarUser();
+    }
+
+    match /notifications/{uid}/items/{notificationId} {
+      allow read: if verifiedUser() && request.auth.uid == uid;
+      allow create: if staffUser() &&
+        request.resource.data.keys().hasOnly([
+          'title',
+          'body',
+          'targetTabIndex',
+          'isRead',
+          'createdAt',
+          'createdBy'
+        ]) &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.title is string &&
+        request.resource.data.body is string &&
+        request.resource.data.isRead == false;
+      allow update: if verifiedUser() &&
+        request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['isRead']) &&
+        request.resource.data.isRead is bool;
+      allow delete: if verifiedUser() && request.auth.uid == uid;
+    }
+
+    match /userSettings/{uid} {
+      allow read: if verifiedUser() && request.auth.uid == uid;
+      allow create, update: if verifiedUser() &&
+        request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly([
+          'displayName',
+          'photoUrl',
+          'notificationPreferences',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /campusPages/{pageId}/followers/{uid} {
+      allow read: if verifiedUser() &&
+        pageId in [
+          'registrar',
+          'deans_office',
+          'ssc',
+          'jpcs',
+          'guidance'
+        ];
+      allow create: if verifiedUser() &&
+        request.auth.uid == uid &&
+        pageId in [
+          'registrar',
+          'deans_office',
+          'ssc',
+          'jpcs',
+          'guidance'
+        ] &&
+        request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+        request.resource.data.uid == uid;
+      allow delete: if verifiedUser() &&
+        request.auth.uid == uid &&
+        pageId in [
+          'registrar',
+          'deans_office',
+          'ssc',
+          'jpcs',
+          'guidance'
+        ];
+      allow update: if false;
+    }
+
+    match /campusSettings/{settingsId} {
+      allow read: if verifiedUser() && settingsId == 'current';
+      allow create, update: if registrarUser() &&
+        settingsId == 'current' &&
+        request.resource.data.keys().hasOnly([
+          'activeTrimester',
+          'strictUsnVerification',
+          'updatedAt'
+        ]) &&
+        (!('activeTrimester' in request.resource.data) ||
+         request.resource.data.activeTrimester is string) &&
+        (!('strictUsnVerification' in request.resource.data) ||
+         request.resource.data.strictUsnVerification is bool) &&
+        (!('updatedAt' in request.resource.data) ||
+         request.resource.data.updatedAt is timestamp);
+      allow delete: if false;
+    }
+  }
+}

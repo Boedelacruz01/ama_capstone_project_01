@@ -1,16 +1,19 @@
+import 'dart:async';
+
 import 'package:ama_capstone_project_01/features/auth/presentation/splash_screen.dart';
 import 'package:ama_capstone_project_01/features/feed/cubit/feed_cubit.dart';
-import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_state.dart';
+import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_cubit.dart';
 import 'package:ama_capstone_project_01/local_ai/cubit/local_ai_cubit.dart';
 import 'package:ama_capstone_project_01/navigation/cubit/main_navigation_shell.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_edge_ai/flutter_edge_ai.dart';
-import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
-// import 'package:flutter_edge_ai/flutter_edge_ai.dart';
-// import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_native_splash/flutter_native_splash.dart';
 import 'core/theme/app_theme.dart';
+import 'core/firebase/push_notification_service.dart';
+import 'features/auth/data/auth_repository.dart';
 import 'features/auth/cubit/auth_cubit.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/chats/cubit/chat_cubit.dart';
@@ -22,25 +25,49 @@ Future<void> main() async {
   final widgetsBinding = WidgetsFlutterBinding.ensureInitialized();
   FlutterNativeSplash.preserve(widgetsBinding: widgetsBinding);
 
-try {
-    await FlutterEdgeAi.initialize(
-      inferenceEngines: const [LiteRtLmEngine()],
+  if (defaultTargetPlatform != TargetPlatform.android) {
+    throw UnsupportedError(
+      'Firebase is configured for Android only. Add the iOS Firebase '
+      'configuration before running on another platform.',
     );
-  } catch (_) {
-    // Fallback to LocalAiService rule/context engine when edge engine is unavailable.
   }
+  await Firebase.initializeApp();
+  await FirebaseAppCheck.instance.activate(
+    providerAndroid: kDebugMode
+        ? const AndroidDebugProvider()
+        : const AndroidPlayIntegrityProvider(),
+  );
+  final pushNotificationService = PushNotificationService();
+  await pushNotificationService.initialize();
 
-  runApp(const AMAUConnectApp());
+  runApp(
+    AMAUConnectApp(
+      authRepository: AuthRepository(),
+      pushNotificationService: pushNotificationService,
+    ),
+  );
 }
 
 class AMAUConnectApp extends StatelessWidget {
-  const AMAUConnectApp({super.key});
+  const AMAUConnectApp({
+    super.key,
+    required this.authRepository,
+    required this.pushNotificationService,
+  });
+
+  final AuthRepository authRepository;
+  final PushNotificationService pushNotificationService;
 
   @override
   Widget build(BuildContext context) {
     return MultiBlocProvider(
       providers: [
-        BlocProvider<AuthCubit>(create: (_) => AuthCubit()),
+        RepositoryProvider<PushNotificationService>.value(
+          value: pushNotificationService,
+        ),
+        BlocProvider<AuthCubit>(
+          create: (_) => AuthCubit(authRepository)..restoreSession(),
+        ),
         BlocProvider<RoleCubit>(create: (_) => RoleCubit()),
         BlocProvider<NavCubit>(create: (_) => NavCubit()),
         BlocProvider<ScheduleCubit>(create: (_) => ScheduleCubit()),
@@ -68,6 +95,66 @@ class _SplashGate extends StatefulWidget {
 
 class _SplashGateState extends State<_SplashGate> {
   bool _showSplash = true;
+  StreamSubscription<AuthState>? _authSubscription;
+  String? _connectedUid;
+
+  @override
+  void initState() {
+    super.initState();
+    final authCubit = context.read<AuthCubit>();
+    _authSubscription = authCubit.stream.listen(_synchronizeSession);
+    unawaited(_synchronizeSession(authCubit.state));
+  }
+
+  Future<void> _synchronizeSession(AuthState authState) async {
+    if (authState is Authenticated) {
+      if (_connectedUid == authState.user.uid) return;
+      _connectedUid = authState.user.uid;
+      context.read<RoleCubit>().switchRole(authState.user.role);
+      context.read<NavCubit>().setTab(0);
+      context.read<ScheduleCubit>().connectToFirestore(authState.user);
+      context.read<FeedCubit>().connectToFirestore();
+      context.read<RegistrarCubit>().connectToFirestore(authState.user);
+      context.read<ChatCubit>().connectToFirestore();
+      try {
+        await context.read<PushNotificationService>().registerUser(
+          authState.user.uid,
+        );
+      } on FirebaseException catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(
+              error.message ??
+                  'Could not register this device for notifications.',
+            ),
+          ),
+        );
+      }
+    } else if (authState is AuthInitial && _connectedUid != null) {
+      _connectedUid = null;
+      context.read<ScheduleCubit>().disconnectFromFirestore();
+      context.read<FeedCubit>().disconnectFromFirestore();
+      context.read<RegistrarCubit>().disconnectFromFirestore();
+      context.read<ChatCubit>().disconnectFromFirestore();
+      try {
+        await context.read<PushNotificationService>().unregisterCurrentUser();
+      } on FirebaseException catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          SnackBar(
+            content: Text(error.message ?? 'Could not unregister this device.'),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -82,14 +169,8 @@ class _SplashGateState extends State<_SplashGate> {
                 }
               },
             )
-          : BlocConsumer<AuthCubit, AuthState>(
+          : BlocBuilder<AuthCubit, AuthState>(
               key: const ValueKey('auth_gate'),
-              listener: (context, authState) {
-                if (authState is Authenticated) {
-                  context.read<RoleCubit>().switchRole(authState.user.role);
-                  context.read<NavCubit>().setTab(0);
-                }
-              },
               builder: (context, authState) {
                 if (authState is Authenticated) {
                   return const MainNavigationShell();

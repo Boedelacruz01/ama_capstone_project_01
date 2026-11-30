@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "280678799608",
+    "project_id": "amau-connect",
+    "storage_bucket": "amau-connect.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:280678799608:android:adbfcc1437b7b45893430d",
+        "android_client_info": {
+          "package_name": "com.example.ama_capstone_project_01"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCSmByE1_3pQalJOMMSQ0WMBfxplYgasnM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

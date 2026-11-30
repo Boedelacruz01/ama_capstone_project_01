@@ -1,6 +1,7 @@
 import 'package:equatable/equatable.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../../../navigation/cubit/role_cubit.dart';
+import '../data/auth_repository.dart';
 import '../models/app_user_model.dart';
 
 abstract class AuthState extends Equatable {
@@ -34,119 +35,100 @@ class AuthError extends AuthState {
   List<Object?> get props => [message];
 }
 
+class AuthRegistrationPending extends AuthState {
+  final String email;
+
+  const AuthRegistrationPending(this.email);
+
+  @override
+  List<Object?> get props => [email];
+}
+
 class AuthCubit extends Cubit<AuthState> {
-  AuthCubit() : super(const AuthInitial());
+  AuthCubit(this._repository) : super(const AuthLoading());
 
-  // Pre-configured verified accounts for 1-tap demo & department interviews
-  static const AppUserModel demoStudent = AppUserModel(
-    uid: 'uid_student_01',
-    usnOrEmployeeId: '23001122334',
-    fullName: 'Juan Dela Cruz',
-    email: 'juan.delacruz@ama.edu.ph',
-    role: UserRole.student,
-    department: 'BSIT',
-    sectionOrTitle: 'BSIT 3A • Verified Student',
-  );
+  final AuthRepository _repository;
 
-  static const AppUserModel demoFaculty = AppUserModel(
-    uid: 'uid_faculty_01',
-    usnOrEmployeeId: 'EMP-2021-089',
-    fullName: 'Engr. Mark Santos',
-    email: 'mark.santos@ama.edu.ph',
-    role: UserRole.faculty,
-    department: 'CCS',
-    sectionOrTitle: 'CCS Faculty • Verified',
-  );
-
-  static const AppUserModel demoRegistrar = AppUserModel(
-    uid: 'uid_registrar_01',
-    usnOrEmployeeId: 'REG-2019-004',
-    fullName: 'Office of the Registrar',
-    email: 'registrar.cavite@ama.edu.ph',
-    role: UserRole.registrar,
-    department: 'Registrar',
-    sectionOrTitle: 'Registrar Admin • AMA Cavite',
-  );
-
-  void loginWithDemoRole(UserRole role) {
-    final user = switch (role) {
-      UserRole.student => demoStudent,
-      UserRole.faculty => demoFaculty,
-      UserRole.registrar => demoRegistrar,
-    };
-    emit(Authenticated(user));
+  Future<void> restoreSession() async {
+    final user = _repository.currentUser;
+    if (user == null) {
+      emit(const AuthInitial());
+      return;
+    }
+    try {
+      emit(Authenticated(await _repository.fetchProfile(user.uid)));
+    } on FirebaseException catch (error) {
+      emit(AuthError(error.message ?? 'Could not load your account.'));
+    } on StateError catch (error) {
+      emit(AuthError(error.message));
+    } on FormatException catch (error) {
+      emit(AuthError(error.message));
+    }
   }
 
   Future<void> loginWithCredentials({
-    required String identifier, // 11-digit USN or AMA Email
+    required String email,
     required String password,
   }) async {
-    final cleanId = identifier.trim();
-    if (cleanId.isEmpty || password.trim().isEmpty) {
-      emit(const AuthError('Please enter your USN / Email and password.'));
+    final cleanEmail = email.trim();
+    if (cleanEmail.isEmpty || password.trim().isEmpty) {
+      emit(const AuthError('Please enter your email and password.'));
       return;
     }
 
     emit(const AuthLoading());
-    await Future.delayed(const Duration(milliseconds: 500));
-
-    // Match sample faculty/registrar or valid 11-digit student USN
-    if (cleanId.toLowerCase().contains('santos') ||
-        cleanId.toUpperCase().startsWith('EMP')) {
-      emit(const Authenticated(demoFaculty));
-    } else if (cleanId.toLowerCase().contains('registrar') ||
-        cleanId.toUpperCase().startsWith('REG')) {
-      emit(const Authenticated(demoRegistrar));
-    } else if (RegExp(r'^\d{11}$').hasMatch(cleanId)) {
+    try {
       emit(
         Authenticated(
-          AppUserModel(
-            uid: 'uid_$cleanId',
-            usnOrEmployeeId: cleanId,
-            fullName: 'Juan Dela Cruz',
-            email: '$cleanId@ama.edu.ph',
-            role: UserRole.student,
-            department: 'BSIT',
-            sectionOrTitle: 'BSIT 3A • Verified Student',
+          await _repository.signInWithEmail(
+            email: cleanEmail,
+            password: password,
           ),
         ),
       );
-    } else {
-      emit(
-        const AuthError(
-          'Invalid ID. Enter an 11-digit Student USN (e.g. 23001122334) or Faculty ID.',
-        ),
-      );
+    } on FirebaseAuthException catch (error) {
+      emit(AuthError(error.message ?? 'Sign-in failed.'));
+    } on FirebaseException catch (error) {
+      emit(AuthError(error.message ?? 'Sign-in failed.'));
+    } on StateError catch (error) {
+      emit(AuthError(error.message));
+    } on FormatException catch (error) {
+      emit(AuthError(error.message));
     }
   }
 
-  Future<void> registerUsnAccount({
-    required String usnOrId,
+  Future<void> registerStudent({
+    required String usn,
     required String fullName,
     required String email,
+    required String password,
     required String department,
-    required String yearOrSection,
-    required UserRole role,
+    required String section,
   }) async {
     emit(const AuthLoading());
-    await Future.delayed(const Duration(milliseconds: 600));
-
-    final newUser = AppUserModel(
-      uid: DateTime.now().millisecondsSinceEpoch.toString(),
-      usnOrEmployeeId: usnOrId.trim(),
-      fullName: fullName.trim(),
-      email: email.trim(),
-      role: role,
-      department: department,
-      sectionOrTitle: role == UserRole.student
-          ? '$yearOrSection • Verified Student'
-          : '$department ${role == UserRole.faculty ? "Faculty" : "Registrar"} • Verified',
-    );
-
-    emit(Authenticated(newUser));
+    try {
+      final emailAddress = await _repository.registerStudent(
+        usn: usn,
+        fullName: fullName,
+        email: email,
+        password: password,
+        department: department,
+        section: section,
+      );
+      emit(AuthRegistrationPending(emailAddress));
+    } on FirebaseAuthException catch (error) {
+      emit(AuthError(error.message ?? 'Registration failed.'));
+    } on FirebaseException catch (error) {
+      emit(AuthError(error.message ?? 'Registration failed.'));
+    } on StateError catch (error) {
+      emit(AuthError(error.message));
+    } on FormatException catch (error) {
+      emit(AuthError(error.message));
+    }
   }
 
-  void logout() {
+  Future<void> logout() async {
+    await _repository.signOut();
     emit(const AuthInitial());
   }
 }

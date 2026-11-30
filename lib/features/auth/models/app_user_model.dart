@@ -22,6 +22,36 @@ class AppUserModel extends Equatable {
     this.isVerified = true,
   });
 
+  factory AppUserModel.fromMap(Map<String, dynamic> data) {
+    final roleName = data['role'];
+    final role = UserRole.values.where((value) => value.name == roleName);
+    if (role.isEmpty) {
+      throw FormatException('Unknown user role: $roleName');
+    }
+
+    return AppUserModel(
+      uid: data['uid'] as String,
+      usnOrEmployeeId: data['usnOrEmployeeId'] as String,
+      fullName: data['fullName'] as String,
+      email: data['email'] as String,
+      role: role.first,
+      department: data['department'] as String,
+      sectionOrTitle: data['sectionOrTitle'] as String,
+      isVerified: data['isVerified'] as bool? ?? false,
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        'uid': uid,
+        'usnOrEmployeeId': usnOrEmployeeId,
+        'fullName': fullName,
+        'email': email,
+        'role': role.name,
+        'department': department,
+        'sectionOrTitle': sectionOrTitle,
+        'isVerified': isVerified,
+      };
+
   @override
   List<Object?> get props => [
         uid,

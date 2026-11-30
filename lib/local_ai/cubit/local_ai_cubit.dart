@@ -2,7 +2,7 @@ import 'package:ama_capstone_project_01/features/auth/cubit/auth_cubit.dart';
 import 'package:ama_capstone_project_01/features/chats/cubit/chat_cubit.dart';
 import 'package:ama_capstone_project_01/features/feed/cubit/feed_cubit.dart';
 import 'package:ama_capstone_project_01/features/registrar/cubit/registrar_cubit.dart';
-import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_state.dart';
+import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_cubit.dart';
 import 'package:ama_capstone_project_01/local_ai/cubit/local_ai_state.dart';
 import 'package:ama_capstone_project_01/local_ai/services/local_ai_service.dart';
 import 'package:ama_capstone_project_01/navigation/cubit/role_cubit.dart';
@@ -12,9 +12,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 class LocalAiCubit extends Cubit<LocalAiState> {
   final LocalAiService _service;
 
-  LocalAiCubit({LocalAiService service = const LocalAiService()})
-      : _service = service,
-        super(const LocalAiState());
+  LocalAiCubit({LocalAiService? service})
+    : _service = service ?? LocalAiService(),
+      super(const LocalAiState());
 
   T? _tryRead<T>(BuildContext context) {
     try {
@@ -48,6 +48,7 @@ class LocalAiCubit extends Cubit<LocalAiState> {
   }) async {
     final trimmed = prompt.trim();
     if (trimmed.isEmpty) return;
+    final recentConversation = state.messages;
 
     final userTurn = AiChatTurn(
       text: trimmed,
@@ -56,10 +57,7 @@ class LocalAiCubit extends Cubit<LocalAiState> {
     );
 
     emit(
-      state.copyWith(
-        messages: [...state.messages, userTurn],
-        isThinking: true,
-      ),
+      state.copyWith(messages: [...state.messages, userTurn], isThinking: true),
     );
 
     await Future<void>.delayed(const Duration(milliseconds: 180));
@@ -68,6 +66,7 @@ class LocalAiCubit extends Cubit<LocalAiState> {
       prompt: trimmed,
       context: context,
       memory: state.memory,
+      recentConversation: recentConversation,
     );
 
     final botTurn = AiChatTurn(
@@ -98,7 +97,8 @@ class LocalAiCubit extends Cubit<LocalAiState> {
     final authState = _tryRead<AuthCubit>(buildContext)?.state;
     final currentUser = authState is Authenticated ? authState.user : null;
 
-    final roleEnum = _tryRead<RoleCubit>(buildContext)?.state ?? UserRole.student;
+    final roleEnum =
+        _tryRead<RoleCubit>(buildContext)?.state ?? UserRole.student;
     final roleName = currentUser?.role.name ?? roleEnum.name;
 
     final scheduleState = _tryRead<ScheduleCubit>(buildContext)?.state;

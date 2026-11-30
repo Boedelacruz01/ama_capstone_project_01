@@ -63,8 +63,9 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
   Widget build(BuildContext context) {
     return BlocBuilder<AuthCubit, AuthState>(
       builder: (context, authState) {
-        final AppUserModel? currentUser =
-            authState is Authenticated ? authState.user : null;
+        final AppUserModel? currentUser = authState is Authenticated
+            ? authState.user
+            : null;
 
         return BlocBuilder<RoleCubit, UserRole>(
           builder: (context, role) {
@@ -161,7 +162,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                                         (currentUser?.fullName.isNotEmpty ??
                                                 false)
                                             ? currentUser!.fullName[0]
-                                                .toUpperCase()
+                                                  .toUpperCase()
                                             : 'U',
                                         style: const TextStyle(
                                           color: Colors.white,
@@ -240,9 +241,7 @@ class _MainNavigationShellState extends State<MainNavigationShell> {
                                 SizedBox(width: 10),
                                 Text(
                                   'Settings & Offline AI',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w500,
-                                  ),
+                                  style: TextStyle(fontWeight: FontWeight.w500),
                                 ),
                               ],
                             ),
@@ -475,7 +474,8 @@ class _GlobalAiAssistantSheet extends StatefulWidget {
   const _GlobalAiAssistantSheet({required this.role});
 
   @override
-  State<_GlobalAiAssistantSheet> createState() => _GlobalAiAssistantSheetState();
+  State<_GlobalAiAssistantSheet> createState() =>
+      _GlobalAiAssistantSheetState();
 }
 
 class _GlobalAiAssistantSheetState extends State<_GlobalAiAssistantSheet> {
@@ -560,7 +560,7 @@ class _GlobalAiAssistantSheetState extends State<_GlobalAiAssistantSheet> {
                               ),
                             ),
                             Text(
-                              'Live across Feed • Schedule • Chats • Registrar',
+                              'Firebase AI • recent AI turns + campus context',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -576,9 +576,9 @@ class _GlobalAiAssistantSheetState extends State<_GlobalAiAssistantSheet> {
                           tooltip: 'Clear chat',
                           icon: const Icon(Icons.refresh, size: 20),
                           onPressed: () {
-                            context
-                                .read<LocalAiCubit>()
-                                .clearConversation(roleName: widget.role.name);
+                            context.read<LocalAiCubit>().clearConversation(
+                              roleName: widget.role.name,
+                            );
                           },
                         ),
                       IconButton(
@@ -613,7 +613,7 @@ class _GlobalAiAssistantSheetState extends State<_GlobalAiAssistantSheet> {
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
-                                  'Ask for a daily briefing, class schedules & consultation hours, unread chat recaps, or Registrar document statuses.',
+                                  'Ask about campus updates or anything else. Your prompt, up to 6 previous AMAU AI turns, and limited campus context go to Firebase AI; private app chat messages and profile IDs are excluded.',
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 12.5,
@@ -629,7 +629,8 @@ class _GlobalAiAssistantSheetState extends State<_GlobalAiAssistantSheet> {
                           controller: _scrollCtrl,
                           padding: const EdgeInsets.all(14),
                           itemCount:
-                              aiState.messages.length + (aiState.isThinking ? 1 : 0),
+                              aiState.messages.length +
+                              (aiState.isThinking ? 1 : 0),
                           itemBuilder: (context, index) {
                             if (index == aiState.messages.length) {
                               return Align(
@@ -645,7 +646,7 @@ class _GlobalAiAssistantSheetState extends State<_GlobalAiAssistantSheet> {
                                     borderRadius: BorderRadius.circular(14),
                                   ),
                                   child: const Text(
-                                    'AMAU AI is checking campus updates...',
+                                    'AMAU AI is checking campus data...',
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       fontStyle: FontStyle.italic,

@@ -1,4 +1,4 @@
-import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_state.dart';
+import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_cubit.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/app_theme.dart';
@@ -126,8 +126,10 @@ class _CampusSearchScreenState extends State<CampusSearchScreen> {
                 height: 50,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                   children: ['All', 'Offices', 'Classes', 'Posts'].map((scope) {
                     final isSelected = _selectedScope == scope;
                     return Padding(
@@ -184,9 +186,9 @@ class _CampusSearchScreenState extends State<CampusSearchScreen> {
                             ),
                             onTap: () {
                               Navigator.pop(context);
-                              context
-                                  .read<NavCubit>()
-                                  .setTab(office['tabIndex'] as int);
+                              context.read<NavCubit>().setTab(
+                                office['tabIndex'] as int,
+                              );
                             },
                           ),
                         ),

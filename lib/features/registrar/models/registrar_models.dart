@@ -4,6 +4,7 @@ enum RequestStatus { submitted, processing, readyForPickup, claimed }
 
 class DocumentRequestModel extends Equatable {
   final String id;
+  final String studentUid;
   final String referenceCode;
   final String studentName;
   final String studentUsn;
@@ -15,6 +16,7 @@ class DocumentRequestModel extends Equatable {
 
   const DocumentRequestModel({
     required this.id,
+    required this.studentUid,
     required this.referenceCode,
     required this.studentName,
     required this.studentUsn,
@@ -28,6 +30,7 @@ class DocumentRequestModel extends Equatable {
   DocumentRequestModel copyWith({RequestStatus? status}) {
     return DocumentRequestModel(
       id: id,
+      studentUid: studentUid,
       referenceCode: referenceCode,
       studentName: studentName,
       studentUsn: studentUsn,
@@ -41,12 +44,13 @@ class DocumentRequestModel extends Equatable {
 
   @override
   List<Object?> get props => [
-        id,
-        referenceCode,
-        studentUsn,
-        documentType,
-        status,
-      ];
+    id,
+    studentUid,
+    referenceCode,
+    studentUsn,
+    documentType,
+    status,
+  ];
 }
 
 class CoursePopulationModel extends Equatable {
@@ -70,25 +74,38 @@ class CoursePopulationModel extends Equatable {
 
   @override
   List<Object?> get props => [
-        programCode,
-        firstYear,
-        secondYear,
-        thirdYear,
-        fourthYear,
-      ];
+    programCode,
+    firstYear,
+    secondYear,
+    thirdYear,
+    fourthYear,
+  ];
 }
 
 class ClearanceItemModel extends Equatable {
+  final String id;
+  final String studentUid;
+  final String studentUsn;
   final String officeName;
   final String remarks;
   final bool isCleared;
 
   const ClearanceItemModel({
+    required this.id,
+    required this.studentUid,
+    required this.studentUsn,
     required this.officeName,
     required this.remarks,
     required this.isCleared,
   });
 
   @override
-  List<Object?> get props => [officeName, remarks, isCleared];
+  List<Object?> get props => [
+    id,
+    studentUid,
+    studentUsn,
+    officeName,
+    remarks,
+    isCleared,
+  ];
 }

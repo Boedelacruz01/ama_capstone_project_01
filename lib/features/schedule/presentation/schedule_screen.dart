@@ -1,4 +1,6 @@
+import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_cubit.dart';
 import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_state.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/theme/app_theme.dart';
@@ -15,13 +17,26 @@ class ScheduleScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return BlocBuilder<RoleCubit, UserRole>(
-      builder: (context, role) {
-        if (role == UserRole.faculty) {
-          return const _FacultyClassesView();
-        }
-        return const _StudentTimetableView();
+    return BlocListener<ScheduleCubit, ScheduleState>(
+      listenWhen: (previous, current) =>
+          previous.errorMessage != current.errorMessage &&
+          current.errorMessage != null,
+      listener: (context, state) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(state.errorMessage!),
+            backgroundColor: Colors.red.shade800,
+          ),
+        );
       },
+      child: BlocBuilder<RoleCubit, UserRole>(
+        builder: (context, role) {
+          if (role == UserRole.faculty) {
+            return const _FacultyClassesView();
+          }
+          return const _StudentTimetableView();
+        },
+      ),
     );
   }
 }
@@ -201,8 +216,9 @@ class _StudentCourseCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final badgeColor =
-        course.isOnCampus ? AppColors.amaMaroon : AppColors.virtualBlue;
+    final badgeColor = course.isOnCampus
+        ? AppColors.amaMaroon
+        : AppColors.virtualBlue;
     final badgeBg = course.isOnCampus
         ? AppColors.amaMaroonLight
         : const Color(0xFFE3F2FD);
@@ -332,10 +348,11 @@ class _StudentCourseCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               OutlinedButton(
-                onPressed: () {
+                onPressed: () async {
                   final chatCubit = context.read<ChatCubit>();
-                  final normalizedCode =
-                      course.subjectCode.trim().toUpperCase();
+                  final normalizedCode = course.subjectCode
+                      .trim()
+                      .toUpperCase();
                   final hadUnread = chatCubit.state.channels.any(
                     (ch) =>
                         ch.type == ChannelType.classGroup &&
@@ -343,23 +360,44 @@ class _StudentCourseCard extends StatelessWidget {
                         ch.unreadCount > 0,
                   );
 
-                  final channel = chatCubit.openOrCreateClassChannel(
-                    subjectCode: course.subjectCode,
-                    subjectTitle: course.subjectTitle,
-                    section: course.section,
-                    instructorName: course.professorName,
-                  );
+                  try {
+                    final channel = await chatCubit.openOrCreateClassChannel(
+                      subjectCode: course.subjectCode,
+                      subjectTitle: course.subjectTitle,
+                      section: course.section,
+                      instructorName: course.professorName,
+                    );
 
-                  context.read<NavCubit>().setTab(2);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => ChatRoomScreen(
-                        channelId: channel.id,
-                        showAiPromptBanner: hadUnread,
+                    if (!context.mounted) return;
+                    context.read<NavCubit>().setTab(2);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ChatRoomScreen(
+                          channelId: channel.id,
+                          showAiPromptBanner: hadUnread,
+                        ),
                       ),
-                    ),
-                  );
+                    );
+                  } on FirebaseException catch (error) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            error.message ??
+                                'Only verified staff can create class channels. '
+                                    'Ask the course instructor to provision it.',
+                          ),
+                        ),
+                      );
+                    }
+                  } on StateError catch (error) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text(error.message)));
+                    }
+                  }
                 },
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(
@@ -455,11 +493,7 @@ class _FacultyClassesView extends StatelessWidget {
                     icon: const Icon(Icons.add, size: 18),
                     label: const FittedBox(
                       fit: BoxFit.scaleDown,
-                      child: Text(
-                        'Add Class',
-                        maxLines: 1,
-                        softWrap: false,
-                      ),
+                      child: Text('Add Class', maxLines: 1, softWrap: false),
                     ),
                   ),
                 ],
@@ -546,25 +580,28 @@ class _FacultyClassesView extends StatelessWidget {
                 backgroundColor: AppColors.amaMaroon,
                 foregroundColor: Colors.white,
               ),
-              onPressed: () {
+              onPressed: () async {
                 if (codeCtrl.text.isEmpty || titleCtrl.text.isEmpty) return;
-                context.read<ScheduleCubit>().addClass(
-                      ClassCourseModel(
-                        id: DateTime.now().millisecondsSinceEpoch.toString(),
-                        subjectCode: codeCtrl.text.trim(),
-                        subjectTitle: titleCtrl.text.trim(),
-                        section: sectionCtrl.text.trim(),
-                        dayOfWeek: selectedDay,
-                        timeSlot: '01:00 PM - 04:00 PM',
-                        isOnCampus: isOnCampus,
-                        roomOrLink: roomCtrl.text.trim(),
-                        professorName: 'Engr. Mark Santos',
-                        professorDept: 'College of Computer Studies',
-                        consultationHours: 'Thu 01:00 PM - 03:00 PM',
-                        joinCode: 'AMA-${DateTime.now().second + 100}',
-                        enrolledUsns: const [],
-                      ),
-                    );
+                final authState = context.read<AuthCubit>().state;
+                if (authState is! Authenticated) return;
+                await context.read<ScheduleCubit>().addClass(
+                  ClassCourseModel(
+                    id: DateTime.now().millisecondsSinceEpoch.toString(),
+                    subjectCode: codeCtrl.text.trim(),
+                    subjectTitle: titleCtrl.text.trim(),
+                    section: sectionCtrl.text.trim(),
+                    dayOfWeek: selectedDay,
+                    timeSlot: '01:00 PM - 04:00 PM',
+                    isOnCampus: isOnCampus,
+                    roomOrLink: roomCtrl.text.trim(),
+                    professorName: authState.user.fullName,
+                    professorDept: authState.user.department,
+                    consultationHours: 'Thu 01:00 PM - 03:00 PM',
+                    joinCode: 'AMA-${DateTime.now().second + 100}',
+                    enrolledUsns: const [],
+                  ),
+                );
+                if (!context.mounted) return;
                 Navigator.pop(dialogCtx);
               },
               child: const Text('Save Class'),
@@ -658,11 +695,7 @@ class _FacultyClassCard extends StatelessWidget {
                           icon: const Icon(Icons.person_add_alt_1, size: 18),
                           label: const FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Text(
-                              'Enroll',
-                              maxLines: 1,
-                              softWrap: false,
-                            ),
+                            child: Text('Enroll', maxLines: 1, softWrap: false),
                           ),
                           style: TextButton.styleFrom(
                             foregroundColor: AppColors.amaMaroon,
@@ -958,9 +991,9 @@ class _FacultyClassCard extends StatelessWidget {
             onPressed: () {
               if (usnCtrl.text.trim().length == 11) {
                 context.read<ScheduleCubit>().enrollStudentByUsn(
-                      course.id,
-                      usnCtrl.text,
-                    );
+                  course.id,
+                  usnCtrl.text,
+                );
                 Navigator.pop(dialogCtx);
               }
             },

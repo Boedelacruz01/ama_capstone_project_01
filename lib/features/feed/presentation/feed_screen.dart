@@ -1,4 +1,5 @@
-import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_state.dart';
+import 'package:ama_capstone_project_01/features/schedule/cubit/schedule_cubit.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -30,15 +31,7 @@ class FeedScreen extends StatelessWidget {
       officeHours: 'Mon – Sat • 8:00 AM – 5:00 PM',
       description:
           'Official updates on enrollment schedules, trimester clearance, Transcript of Records (TOR), and Certificate of Grades.',
-      initialFollowers: 1240,
       isRegistrar: true,
-      samplePosts: [
-        {
-          'time': '1 hour ago • Pinned',
-          'body':
-              'Midterm Exam Permits and Certificate of Enrollment requests can now be submitted directly through the Registrar tab. Present your QR claim stub at Window 1 upon pickup.',
-        },
-      ],
     ),
     SchoolPageData(
       id: 'deans_office',
@@ -52,14 +45,6 @@ class FeedScreen extends StatelessWidget {
       officeHours: 'Mon – Fri • 8:00 AM – 5:00 PM',
       description:
           'College of Computer Studies (BSIT, BSCS, BSCpE) academic advisories, thesis/capstone defense schedules, and OJT endorsements.',
-      initialFollowers: 680,
-      samplePosts: [
-        {
-          'time': 'Yesterday',
-          'body':
-              'Attention 3rd Year BSIT & BSCS students: Capstone Title Defense routing slips are now available. Ensure your adviser signs before submitting.',
-        },
-      ],
     ),
     SchoolPageData(
       id: 'ssc',
@@ -73,14 +58,6 @@ class FeedScreen extends StatelessWidget {
       officeHours: 'On-Campus Days • 9:00 AM – 4:00 PM',
       description:
           'Official student body announcements, campus events, intramurals, and student welfare concerns at AMA Cavite.',
-      initialFollowers: 950,
-      samplePosts: [
-        {
-          'time': '2 days ago',
-          'body':
-              'Thank you to everyone who joined the AMAU Foundation Week sports fest! Check the photo gallery for tournament winners.',
-        },
-      ],
     ),
     SchoolPageData(
       id: 'jpcs',
@@ -94,14 +71,6 @@ class FeedScreen extends StatelessWidget {
       officeHours: 'Thu & Fri • 1:00 PM – 5:00 PM',
       description:
           'Junior Philippine Computer Society – AMA Cavite Chapter. Coding bootcamps, hackathons, and tech seminars.',
-      initialFollowers: 510,
-      samplePosts: [
-        {
-          'time': '3 days ago',
-          'body':
-              'Registration for the Flutter & Mobile App Development Workshop is now open! Limited lab slots available.',
-        },
-      ],
     ),
     SchoolPageData(
       id: 'guidance',
@@ -115,14 +84,6 @@ class FeedScreen extends StatelessWidget {
       officeHours: 'Mon – Fri • 8:00 AM – 5:00 PM',
       description:
           'Confidential student counseling, career placement seminars, Good Moral Certificate endorsements, and mental wellness support.',
-      initialFollowers: 820,
-      samplePosts: [
-        {
-          'time': '4 days ago',
-          'body':
-              'Graduating students: Good Moral Certificate requests for OJT deployment require a cleared Registrar status.',
-        },
-      ],
     ),
   ];
 
@@ -130,8 +91,9 @@ class FeedScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocBuilder<AuthCubit, AuthState>(
       builder: (context, authState) {
-        final AppUserModel? currentUser =
-            authState is Authenticated ? authState.user : null;
+        final AppUserModel? currentUser = authState is Authenticated
+            ? authState.user
+            : null;
 
         final userDept = currentUser?.department ?? 'BSIT';
         final deptChipLabel = '$userDept Dept';
@@ -144,7 +106,8 @@ class FeedScreen extends StatelessWidget {
 
         return BlocBuilder<FeedCubit, FeedState>(
           builder: (context, feedState) {
-            final activeFilter = dynamicFilters.contains(feedState.selectedFilter)
+            final activeFilter =
+                dynamicFilters.contains(feedState.selectedFilter)
                 ? feedState.selectedFilter
                 : 'All Campus';
 
@@ -164,12 +127,24 @@ class FeedScreen extends StatelessWidget {
 
             return CustomScrollView(
               slivers: [
+                if (feedState.errorMessage != null)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(
+                        feedState.errorMessage!,
+                        style: TextStyle(color: Colors.red[800]),
+                      ),
+                    ),
+                  ),
                 // 1. Official School Pages Bar
                 SliverToBoxAdapter(
                   child: Container(
                     color: Colors.white,
-                    padding:
-                        const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 12,
+                      horizontal: 4,
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,7 +190,9 @@ class FeedScreen extends StatelessWidget {
                     child: ListView.builder(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
                       itemCount: dynamicFilters.length,
                       itemBuilder: (context, index) {
                         final label = dynamicFilters[index];
@@ -254,24 +231,20 @@ class FeedScreen extends StatelessWidget {
 
                 // 5. Dynamic Campus Feed
                 SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      if (index == filteredPosts.length) {
-                        return const SizedBox(height: 16);
-                      }
-                      final post = filteredPosts[index];
-                      final viewerRole = currentUser?.role ?? UserRole.student;
-                      final viewerId =
-                          '${viewerRole.name}_${currentUser?.usnOrEmployeeId ?? 'guest'}';
+                  delegate: SliverChildBuilderDelegate((context, index) {
+                    if (index == filteredPosts.length) {
+                      return const SizedBox(height: 16);
+                    }
+                    final post = filteredPosts[index];
+                    final viewerRole = currentUser?.role ?? UserRole.student;
+                    final viewerId = currentUser?.uid ?? 'guest';
 
-                      return _CampusPostCard(
-                        post: post,
-                        viewerRole: viewerRole,
-                        viewerId: viewerId,
-                      );
-                    },
-                    childCount: filteredPosts.length + 1,
-                  ),
+                    return _CampusPostCard(
+                      post: post,
+                      viewerRole: viewerRole,
+                      viewerId: viewerId,
+                    );
+                  }, childCount: filteredPosts.length + 1),
                 ),
               ],
             );
@@ -295,8 +268,10 @@ class _RoleOverviewBanner extends StatelessWidget {
     final registrarState = context.watch<RegistrarCubit>().state;
 
     if (user.role == UserRole.faculty) {
-      final totalStudents = scheduleState.courses
-          .fold<int>(0, (sum, c) => sum + c.enrolledUsns.length);
+      final totalStudents = scheduleState.courses.fold<int>(
+        0,
+        (total, course) => total + course.enrolledUsns.length,
+      );
 
       return _DashboardHighlightCard(
         badgeText: 'FACULTY WORKSPACE',
@@ -424,7 +399,10 @@ class _DashboardHighlightCard extends StatelessWidget {
                     subtitle,
                     maxLines: 1,
                     softWrap: false,
-                    style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.white70,
+                    ),
                   ),
                 ),
               ],
@@ -437,16 +415,14 @@ class _DashboardHighlightCard extends StatelessWidget {
               backgroundColor: Colors.white,
               foregroundColor: AppColors.amaMaroon,
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              textStyle:
-                  const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+              textStyle: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+              ),
             ),
             child: FittedBox(
               fit: BoxFit.scaleDown,
-              child: Text(
-                actionLabel,
-                maxLines: 1,
-                softWrap: false,
-              ),
+              child: Text(actionLabel, maxLines: 1, softWrap: false),
             ),
           ),
         ],
@@ -572,7 +548,11 @@ class _PostComposerCardState extends State<_PostComposerCard> {
                   contentPadding: EdgeInsets.zero,
                   leading: const CircleAvatar(
                     backgroundColor: Color(0xFFE8F5E9),
-                    child: Icon(Icons.image, color: Color(0xFF43A047), size: 20),
+                    child: Icon(
+                      Icons.image,
+                      color: Color(0xFF43A047),
+                      size: 20,
+                    ),
                   ),
                   title: Text(
                     item,
@@ -753,21 +733,22 @@ class _PostComposerCardState extends State<_PostComposerCard> {
   }
 
   void _submitPost() {
-    final hasAttachment = _selectedPhotoTitle != null ||
+    final hasAttachment =
+        _selectedPhotoTitle != null ||
         _selectedPdf != null ||
         _draftPoll != null;
 
     if (_postCtrl.text.trim().isEmpty && !hasAttachment) return;
 
     context.read<FeedCubit>().createPost(
-          user: widget.user,
-          content: _postCtrl.text,
-          isOfficialAdvisory: _isOfficialAdvisory,
-          attachedPhotoTitle: _selectedPhotoTitle,
-          attachedPdfName: _selectedPdf?.name,
-          attachedPdfSize: _selectedPdf?.size,
-          poll: _draftPoll,
-        );
+      user: widget.user,
+      content: _postCtrl.text,
+      isOfficialAdvisory: _isOfficialAdvisory,
+      attachedPhotoTitle: _selectedPhotoTitle,
+      attachedPdfName: _selectedPdf?.name,
+      attachedPdfSize: _selectedPdf?.size,
+      poll: _draftPoll,
+    );
 
     _postCtrl.clear();
     setState(() {
@@ -780,7 +761,8 @@ class _PostComposerCardState extends State<_PostComposerCard> {
 
   @override
   Widget build(BuildContext context) {
-    final canPostAdvisory = widget.user.role == UserRole.faculty ||
+    final canPostAdvisory =
+        widget.user.role == UserRole.faculty ||
         widget.user.role == UserRole.registrar;
 
     final hintText = switch (widget.user.role) {
@@ -831,7 +813,10 @@ class _PostComposerCardState extends State<_PostComposerCard> {
                   maxLines: 3,
                   decoration: InputDecoration(
                     hintText: hintText,
-                    hintStyle: TextStyle(color: Colors.grey[600], fontSize: 13.5),
+                    hintStyle: TextStyle(
+                      color: Colors.grey[600],
+                      fontSize: 13.5,
+                    ),
                     filled: true,
                     fillColor: const Color(0xFFEEEEEE),
                     isDense: true,
@@ -875,8 +860,8 @@ class _PostComposerCardState extends State<_PostComposerCard> {
                     _selectedPhotoTitle != null
                         ? Icons.image
                         : (_selectedPdf != null
-                            ? Icons.picture_as_pdf
-                            : Icons.poll),
+                              ? Icons.picture_as_pdf
+                              : Icons.poll),
                     size: 18,
                     color: AppColors.amaMaroon,
                   ),
@@ -889,8 +874,8 @@ class _PostComposerCardState extends State<_PostComposerCard> {
                         _selectedPhotoTitle != null
                             ? 'Photo: $_selectedPhotoTitle'
                             : (_selectedPdf != null
-                                ? 'PDF: ${_selectedPdf!.name} (${_selectedPdf!.size})'
-                                : 'Poll: ${_draftPoll!.question} (${_draftPoll!.options.length} options)'),
+                                  ? 'PDF: ${_selectedPdf!.name} (${_selectedPdf!.size})'
+                                  : 'Poll: ${_draftPoll!.question} (${_draftPoll!.options.length} options)'),
                         maxLines: 1,
                         softWrap: false,
                         style: const TextStyle(
@@ -922,22 +907,25 @@ class _PostComposerCardState extends State<_PostComposerCard> {
           // Faculty & Registrar Only: Require Student Receipt Acknowledgment Switch
           if (canPostAdvisory) ...[
             const SizedBox(height: 6),
-            SwitchListTile(
-              dense: true,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-              activeThumbColor: AppColors.successGreen,
-              title: const FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Official Advisory (Require Student Acknowledgment)',
-                  maxLines: 1,
-                  softWrap: false,
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+            Material(
+              color: Colors.white,
+              child: SwitchListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                activeThumbColor: AppColors.successGreen,
+                title: const FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Official Advisory (Require Student Acknowledgment)',
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
                 ),
+                value: _isOfficialAdvisory,
+                onChanged: (val) => setState(() => _isOfficialAdvisory = val),
               ),
-              value: _isOfficialAdvisory,
-              onChanged: (val) => setState(() => _isOfficialAdvisory = val),
             ),
           ],
 
@@ -981,10 +969,7 @@ class _OfficialPageCircle extends StatelessWidget {
   final SchoolPageData page;
   final VoidCallback onTap;
 
-  const _OfficialPageCircle({
-    required this.page,
-    required this.onTap,
-  });
+  const _OfficialPageCircle({required this.page, required this.onTap});
 
   String _shortLabel(String id) {
     switch (id) {
@@ -1005,6 +990,25 @@ class _OfficialPageCircle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('campusPages')
+          .doc(page.id)
+          .snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Tooltip(
+            message: 'Could not load page details: ${snapshot.error}',
+            child: _circle(context, 'Unavailable'),
+          );
+        }
+        final name = snapshot.data?.data()?['name'] as String?;
+        return _circle(context, name ?? _shortLabel(page.id));
+      },
+    );
+  }
+
+  Widget _circle(BuildContext context, String label) {
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
@@ -1017,10 +1021,7 @@ class _OfficialPageCircle extends StatelessWidget {
               padding: const EdgeInsets.all(2.5),
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                border: Border.all(
-                  color: AppColors.amaMaroon,
-                  width: 1.5,
-                ),
+                border: Border.all(color: AppColors.amaMaroon, width: 1.5),
               ),
               child: CircleAvatar(
                 backgroundColor: page.bgColor,
@@ -1032,7 +1033,7 @@ class _OfficialPageCircle extends StatelessWidget {
             FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                _shortLabel(page.id),
+                label,
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 softWrap: false,
@@ -1087,6 +1088,8 @@ class _ComposerAction extends StatelessWidget {
     );
   }
 }
+
+enum _PostMenuAction { copyText, delete }
 
 class _CampusPostCard extends StatelessWidget {
   final CampusPostModel post;
@@ -1213,11 +1216,11 @@ class _CampusPostCard extends StatelessWidget {
                     ),
                     onTap: () {
                       context.read<FeedCubit>().createPost(
-                            user: currentUser,
-                            content:
-                                'Shared from ${post.author}:\n"${post.content}"',
-                            isOfficialAdvisory: false,
-                          );
+                        user: currentUser,
+                        content:
+                            'Shared from ${post.author}:\n"${post.content}"',
+                        isOfficialAdvisory: false,
+                      );
                       context.read<FeedCubit>().incrementShare(post.id);
                       Navigator.pop(sheetContext);
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -1246,35 +1249,6 @@ class _CampusPostCard extends StatelessWidget {
                       _openClassChatPicker(context, currentUser);
                     },
                   ),
-                ListTile(
-                  leading: const CircleAvatar(
-                    backgroundColor: Color(0xFFEEEEEE),
-                    child: Icon(Icons.copy, color: Colors.black87),
-                  ),
-                  title: const Text(
-                    'Copy Announcement Text',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Copy formatted post to paste in Messenger or chats',
-                  ),
-                  onTap: () async {
-                    final shareText =
-                        '[AMAU Connect • ${post.departmentTag}]\n'
-                        '${post.author} (${post.roleText}):\n'
-                        '"${post.content}"';
-                    await Clipboard.setData(ClipboardData(text: shareText));
-                    if (!context.mounted) return;
-                    context.read<FeedCubit>().incrementShare(post.id);
-                    Navigator.pop(sheetContext);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Copied to clipboard'),
-                        duration: Duration(seconds: 2),
-                      ),
-                    );
-                  },
-                ),
               ],
             ),
           ),
@@ -1283,16 +1257,62 @@ class _CampusPostCard extends StatelessWidget {
     );
   }
 
+  Future<void> _copyPostText(BuildContext context) async {
+    final shareText =
+        '[AMAU Connect • ${post.departmentTag}]\n'
+        '${post.author} (${post.roleText}):\n'
+        '"${post.content}"';
+    await Clipboard.setData(ClipboardData(text: shareText));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Post text copied'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeletePost(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete this post?'),
+        content: const Text(
+          'This removes the post from the campus feed. This action cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red[700]),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    final feedCubit = context.read<FeedCubit>();
+    final messenger = ScaffoldMessenger.of(context);
+    await feedCubit.deletePost(post.id);
+    if (!messenger.mounted) return;
+
+    final error = feedCubit.state.errorMessage;
+    messenger.showSnackBar(SnackBar(content: Text(error ?? 'Post deleted.')));
+  }
+
   void _openClassChatPicker(BuildContext context, AppUserModel currentUser) {
     final allChannels = context.read<ChatCubit>().state.channels;
-    final isStaff = currentUser.role == UserRole.faculty ||
+    final isStaff =
+        currentUser.role == UserRole.faculty ||
         currentUser.role == UserRole.registrar;
 
     final availableChannels = isStaff
         ? allChannels
-        : allChannels
-            .where((ch) => ch.type != ChannelType.broadcast)
-            .toList();
+        : allChannels.where((ch) => ch.type != ChannelType.broadcast).toList();
 
     showModalBottomSheet(
       context: context,
@@ -1372,14 +1392,30 @@ class _CampusPostCard extends StatelessWidget {
                           size: 18,
                           color: AppColors.amaMaroon,
                         ),
-                        onTap: () {
-                          context.read<ChatCubit>().forwardPostToChannel(
+                        onTap: () async {
+                          final sent = await context
+                              .read<ChatCubit>()
+                              .forwardPostToChannel(
                                 channelId: channel.id,
-                                sender: currentUser,
                                 postAuthor: post.author,
                                 postDepartmentTag: post.departmentTag,
                                 postContent: post.content,
                               );
+                          if (!context.mounted) return;
+                          if (!sent) {
+                            final error = context
+                                .read<ChatCubit>()
+                                .state
+                                .dataError;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  error ?? 'Could not forward the post.',
+                                ),
+                              ),
+                            );
+                            return;
+                          }
                           context.read<FeedCubit>().incrementShare(post.id);
                           Navigator.pop(pickerContext);
 
@@ -1488,11 +1524,48 @@ class _CampusPostCard extends StatelessWidget {
                   ],
                 ),
               ),
-              IconButton(
+              PopupMenuButton<_PostMenuAction>(
+                tooltip: 'Post options',
                 icon: Icon(Icons.more_horiz, color: Colors.grey[600]),
-                onPressed: () {},
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(),
+                onSelected: (action) {
+                  if (action == _PostMenuAction.copyText) {
+                    _copyPostText(context);
+                  } else {
+                    _confirmDeletePost(context);
+                  }
+                },
+                itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: _PostMenuAction.copyText,
+                    child: Row(
+                      children: [
+                        Icon(Icons.copy_outlined, size: 18),
+                        SizedBox(width: 10),
+                        Text('Copy post text'),
+                      ],
+                    ),
+                  ),
+                  if (viewerRole != UserRole.student) ...[
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(
+                      value: _PostMenuAction.delete,
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.delete_outline,
+                            color: Colors.red,
+                            size: 18,
+                          ),
+                          SizedBox(width: 10),
+                          Text(
+                            'Delete post',
+                            style: TextStyle(color: Colors.red),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
@@ -1634,7 +1707,10 @@ class _CampusPostCard extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const Icon(Icons.visibility_outlined, color: Color(0xFFE53935)),
+                    const Icon(
+                      Icons.visibility_outlined,
+                      color: Color(0xFFE53935),
+                    ),
                   ],
                 ),
               ),
@@ -1677,10 +1753,10 @@ class _CampusPostCard extends StatelessWidget {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: InkWell(
                         onTap: () => context.read<FeedCubit>().voteOnPoll(
-                              post.id,
-                              idx,
-                              voterId: viewerId,
-                            ),
+                          post.id,
+                          idx,
+                          voterId: viewerId,
+                        ),
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
                           padding: const EdgeInsets.all(10),
@@ -1802,8 +1878,8 @@ class _CampusPostCard extends StatelessWidget {
                   child: Text(
                     viewerRole == UserRole.student
                         ? (post.isAcknowledgedByMe
-                            ? 'Receipt Acknowledged'
-                            : 'Acknowledge Receipt')
+                              ? 'Receipt Acknowledged'
+                              : 'Acknowledge Receipt')
                         : 'View Student Acknowledgment Logs',
                     maxLines: 1,
                     softWrap: false,
@@ -1957,17 +2033,19 @@ class _CommentsBottomSheetState extends State<_CommentsBottomSheet> {
     if (text.isEmpty) return;
 
     final authState = context.read<AuthCubit>().state;
-    final authorName =
-        authState is Authenticated ? authState.user.fullName : 'AMAU Student';
-    final roleLabel =
-        authState is Authenticated ? authState.user.sectionOrTitle : 'Student';
+    final authorName = authState is Authenticated
+        ? authState.user.fullName
+        : 'AMAU Student';
+    final roleLabel = authState is Authenticated
+        ? authState.user.sectionOrTitle
+        : 'Student';
 
     context.read<FeedCubit>().addComment(
-          postId: widget.postId,
-          authorName: authorName,
-          roleLabel: roleLabel,
-          content: text,
-        );
+      postId: widget.postId,
+      authorName: authorName,
+      roleLabel: roleLabel,
+      content: text,
+    );
 
     _commentCtrl.clear();
   }
@@ -1978,198 +2056,209 @@ class _CommentsBottomSheetState extends State<_CommentsBottomSheet> {
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: SizedBox(
-        height: MediaQuery.of(context).size.height * 0.62,
-        child: BlocBuilder<FeedCubit, FeedState>(
-          builder: (context, state) {
-            final post = state.posts.firstWhere((p) => p.id == widget.postId);
-            final earlierCount = post.comments - post.commentsList.length;
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.62,
+          child: BlocBuilder<FeedCubit, FeedState>(
+            builder: (context, state) {
+              final post = state.posts.firstWhere((p) => p.id == widget.postId);
+              final earlierCount = post.comments - post.commentsList.length;
 
-            return Column(
-              children: [
-                const SizedBox(height: 10),
-                Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.grey[300],
-                    borderRadius: BorderRadius.circular(2),
+              return Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[300],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'Comments (${post.comments})',
-                            maxLines: 1,
-                            softWrap: false,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1),
-                Expanded(
-                  child: post.commentsList.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
                             child: Text(
-                              earlierCount > 0
-                                  ? '$earlierCount earlier campus comments on this post.\nAdd your reply below!'
-                                  : 'No comments yet. Start the discussion!',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.grey[600]),
-                            ),
-                          ),
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: post.commentsList.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 12),
-                          itemBuilder: (context, index) {
-                            final comment = post.commentsList[index];
-                            return Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                CircleAvatar(
-                                  radius: 16,
-                                  backgroundColor: AppColors.amaMaroonLight,
-                                  child: Text(
-                                    comment.authorName.isNotEmpty
-                                        ? comment.authorName[0].toUpperCase()
-                                        : 'U',
-                                    style: const TextStyle(
-                                      color: AppColors.amaMaroon,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Container(
-                                    padding: const EdgeInsets.all(10),
-                                    decoration: BoxDecoration(
-                                      color: Colors.grey[100],
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                alignment: Alignment.centerLeft,
-                                                child: Text(
-                                                  comment.authorName,
-                                                  maxLines: 1,
-                                                  softWrap: false,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.bold,
-                                                    fontSize: 13,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: FittedBox(
-                                                fit: BoxFit.scaleDown,
-                                                alignment: Alignment.centerLeft,
-                                                child: Text(
-                                                  '• ${comment.roleLabel}',
-                                                  maxLines: 1,
-                                                  softWrap: false,
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    color: AppColors.amaMaroon,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          comment.content,
-                                          style:
-                                              const TextStyle(fontSize: 13.5),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          comment.timeAgo,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            color: Colors.grey[600],
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _commentCtrl,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _submitComment(),
-                          decoration: InputDecoration(
-                            hintText: 'Write a comment...',
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(20),
+                              'Comments (${post.comments})',
+                              maxLines: 1,
+                              softWrap: false,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton.filled(
-                        onPressed: _submitComment,
-                        style: IconButton.styleFrom(
-                          backgroundColor: AppColors.amaMaroon,
-                          foregroundColor: Colors.white,
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.pop(context),
                         ),
-                        icon: const Icon(Icons.send, size: 18),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            );
-          },
+                  const Divider(height: 1),
+                  Expanded(
+                    child: post.commentsList.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                              ),
+                              child: Text(
+                                earlierCount > 0
+                                    ? '$earlierCount earlier campus comments on this post.\nAdd your reply below!'
+                                    : 'No comments yet. Start the discussion!',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.grey[600]),
+                              ),
+                            ),
+                          )
+                        : ListView.separated(
+                            padding: const EdgeInsets.all(16),
+                            itemCount: post.commentsList.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 12),
+                            itemBuilder: (context, index) {
+                              final comment = post.commentsList[index];
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  CircleAvatar(
+                                    radius: 16,
+                                    backgroundColor: AppColors.amaMaroonLight,
+                                    child: Text(
+                                      comment.authorName.isNotEmpty
+                                          ? comment.authorName[0].toUpperCase()
+                                          : 'U',
+                                      style: const TextStyle(
+                                        color: AppColors.amaMaroon,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Container(
+                                      padding: const EdgeInsets.all(10),
+                                      decoration: BoxDecoration(
+                                        color: Colors.grey[100],
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Text(
+                                                    comment.authorName,
+                                                    maxLines: 1,
+                                                    softWrap: false,
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      fontSize: 13,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  alignment:
+                                                      Alignment.centerLeft,
+                                                  child: Text(
+                                                    '• ${comment.roleLabel}',
+                                                    maxLines: 1,
+                                                    softWrap: false,
+                                                    style: const TextStyle(
+                                                      fontSize: 11,
+                                                      color:
+                                                          AppColors.amaMaroon,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            comment.content,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            comment.timeAgo,
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              color: Colors.grey[600],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                            },
+                          ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _commentCtrl,
+                            textInputAction: TextInputAction.send,
+                            onSubmitted: (_) => _submitComment(),
+                            decoration: InputDecoration(
+                              hintText: 'Write a comment...',
+                              isDense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton.filled(
+                          onPressed: _submitComment,
+                          style: IconButton.styleFrom(
+                            backgroundColor: AppColors.amaMaroon,
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.send, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -2207,13 +2296,11 @@ class _PollCreatorBottomSheetState extends State<_PollCreatorBottomSheet> {
 
     final seeds = widget.initialOptions;
     if (seeds != null && seeds.length >= 2) {
-      _optionCtrls =
-          seeds.map((label) => TextEditingController(text: label)).toList();
+      _optionCtrls = seeds
+          .map((label) => TextEditingController(text: label))
+          .toList();
     } else {
-      _optionCtrls = [
-        TextEditingController(),
-        TextEditingController(),
-      ];
+      _optionCtrls = [TextEditingController(), TextEditingController()];
     }
   }
 
@@ -2262,10 +2349,7 @@ class _PollCreatorBottomSheetState extends State<_PollCreatorBottomSheet> {
       question: question,
       options: List.generate(
         validOptions.length,
-        (i) => PostPollOption(
-          id: 'opt_$i',
-          label: validOptions[i],
-        ),
+        (i) => PostPollOption(id: 'opt_$i', label: validOptions[i]),
       ),
     );
 
@@ -2317,11 +2401,7 @@ class _PollCreatorBottomSheetState extends State<_PollCreatorBottomSheet> {
                   icon: const Icon(Icons.auto_fix_high, size: 16),
                   label: const FittedBox(
                     fit: BoxFit.scaleDown,
-                    child: Text(
-                      'Fill Sample',
-                      maxLines: 1,
-                      softWrap: false,
-                    ),
+                    child: Text('Fill Sample', maxLines: 1, softWrap: false),
                   ),
                   style: TextButton.styleFrom(
                     foregroundColor: AppColors.amaMaroon,
@@ -2418,11 +2498,7 @@ class _PollCreatorBottomSheetState extends State<_PollCreatorBottomSheet> {
                 icon: const Icon(Icons.add, size: 18),
                 label: const FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(
-                    'Add Option',
-                    maxLines: 1,
-                    softWrap: false,
-                  ),
+                  child: Text('Add Option', maxLines: 1, softWrap: false),
                 ),
                 style: TextButton.styleFrom(
                   foregroundColor: AppColors.amaMaroon,

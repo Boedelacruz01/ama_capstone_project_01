@@ -1,105 +1,100 @@
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../../features/auth/models/app_user_model.dart';
+import '../data/schedule_repository.dart';
 import '../models/class_course_model.dart';
 import 'schedule_state.dart';
 
 class ScheduleCubit extends Cubit<ScheduleState> {
-  ScheduleCubit()
-      : super(
-          const ScheduleState(
-            selectedDay: 'Thu',
-            courses: [
-              ClassCourseModel(
-                id: 'c_it3201',
-                subjectCode: 'IT3201',
-                subjectTitle: 'Mobile Application Development',
-                section: 'BSIT 3A',
-                dayOfWeek: 'Thu',
-                timeSlot: '08:00 AM - 11:00 AM',
-                isOnCampus: true,
-                roomOrLink: 'Computer Lab 2 • Ara Vista',
-                professorName: 'Engr. Mark Santos',
-                professorDept: 'College of Computer Studies',
-                consultationHours: 'Thu 01:00 PM - 03:00 PM',
-                joinCode: 'AMA-842',
-                enrolledUsns: [
-                  '23001122334',
-                  '23001122335',
-                  '23001122336',
-                ],
-              ),
-              ClassCourseModel(
-                id: 'c_it3204',
-                subjectCode: 'IT3204',
-                subjectTitle: 'Information Assurance & Security',
-                section: 'BSIT 3A',
-                dayOfWeek: 'Thu',
-                timeSlot: '01:00 PM - 04:00 PM',
-                isOnCampus: true,
-                roomOrLink: 'Cisco Networking Lab',
-                professorName: 'Prof. Elena Reyes',
-                professorDept: 'College of Computer Studies',
-                consultationHours: 'Fri 10:00 AM - 12:00 PM',
-                joinCode: 'AMA-519',
-                enrolledUsns: [
-                  '23001122334',
-                  '23001122337',
-                ],
-              ),
-              ClassCourseModel(
-                id: 'c_cs3202',
-                subjectCode: 'CS3202',
-                subjectTitle: 'Automata & Formal Languages',
-                section: 'BSIT 3A',
-                dayOfWeek: 'Fri',
-                timeSlot: '09:00 AM - 12:00 PM',
-                isOnCampus: false,
-                roomOrLink: 'Virtual Room • Class Channel',
-                professorName: 'Dr. Ramon Mendoza',
-                professorDept: 'College of Computer Studies',
-                consultationHours: 'Fri 02:00 PM - 04:00 PM',
-                joinCode: 'AMA-903',
-                enrolledUsns: [
-                  '23001122334',
-                  '23001122335',
-                  '23001122338',
-                ],
-              ),
-            ],
+  ScheduleCubit({ScheduleRepository? repository})
+    : _repository = repository ?? ScheduleRepository(),
+      super(const ScheduleState());
+
+  final ScheduleRepository _repository;
+  StreamSubscription<List<ClassCourseModel>>? _subscription;
+
+  void connectToFirestore(AppUserModel user) {
+    disconnectFromFirestore();
+    emit(state.copyWith(isLoading: true, clearError: true));
+    final section = user.sectionOrTitle.split(' • ').first.trim();
+    _subscription = _repository
+        .watchCourses(
+          role: user.role,
+          uid: user.uid,
+          usn: user.usnOrEmployeeId,
+          section: section,
+        )
+        .listen(
+          (courses) => emit(state.copyWith(courses: courses, isLoading: false)),
+          onError: (Object error) => emit(
+            state.copyWith(isLoading: false, errorMessage: error.toString()),
           ),
         );
+  }
+
+  void disconnectFromFirestore() {
+    _subscription?.cancel();
+    _subscription = null;
+    if (!isClosed) {
+      emit(
+        state.copyWith(courses: const [], isLoading: false, clearError: true),
+      );
+    }
+  }
 
   void selectDay(String day) {
     emit(state.copyWith(selectedDay: day));
   }
 
-  void addClass(ClassCourseModel newCourse) {
-    emit(state.copyWith(courses: [newCourse, ...state.courses]));
+  Future<void> addClass(ClassCourseModel newCourse) async {
+    try {
+      await _repository.addCourse(newCourse);
+      emit(state.copyWith(clearError: true));
+    } on FirebaseException catch (error) {
+      emit(
+        state.copyWith(
+          errorMessage: error.message ?? 'Could not save this class.',
+        ),
+      );
+    } on StateError catch (error) {
+      emit(state.copyWith(errorMessage: error.message));
+    }
   }
 
-  void enrollStudentByUsn(String courseId, String rawUsn) {
-    final cleanedUsn = rawUsn.trim();
-    if (!RegExp(r'^\d{11}$').hasMatch(cleanedUsn)) return;
-
-    final updated = state.courses.map((course) {
-      if (course.id != courseId) return course;
-      if (course.enrolledUsns.contains(cleanedUsn)) return course;
-
-      return course.copyWith(
-        enrolledUsns: [...course.enrolledUsns, cleanedUsn],
+  Future<void> enrollStudentByUsn(String courseId, String rawUsn) async {
+    try {
+      await _repository.enrollStudentByUsn(courseId, rawUsn);
+      emit(state.copyWith(clearError: true));
+    } on FirebaseException catch (error) {
+      emit(
+        state.copyWith(
+          errorMessage: error.message ?? 'Could not enroll this student.',
+        ),
       );
-    }).toList();
-
-    emit(state.copyWith(courses: updated));
+    } on StateError catch (error) {
+      emit(state.copyWith(errorMessage: error.message));
+    }
   }
 
-  void removeStudentFromClass(String courseId, String usn) {
-    final updated = state.courses.map((course) {
-      if (course.id != courseId) return course;
-      return course.copyWith(
-        enrolledUsns: course.enrolledUsns.where((item) => item != usn).toList(),
+  Future<void> removeStudentFromClass(String courseId, String usn) async {
+    try {
+      await _repository.removeStudentFromClass(courseId, usn);
+      emit(state.copyWith(clearError: true));
+    } on FirebaseException catch (error) {
+      emit(
+        state.copyWith(
+          errorMessage: error.message ?? 'Could not remove this student.',
+        ),
       );
-    }).toList();
+    }
+  }
 
-    emit(state.copyWith(courses: updated));
+  @override
+  Future<void> close() {
+    disconnectFromFirestore();
+    return super.close();
   }
 }

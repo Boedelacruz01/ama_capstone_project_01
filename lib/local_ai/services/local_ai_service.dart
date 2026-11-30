@@ -1,4 +1,8 @@
-import 'package:flutter_edge_ai/flutter_edge_ai.dart';
+import 'dart:convert';
+
+import 'package:ama_capstone_project_01/core/firebase/firebase_ai_service.dart';
+import 'package:firebase_ai/firebase_ai.dart';
+import 'package:firebase_core/firebase_core.dart';
 
 class AiChatTurn {
   final String text;
@@ -185,7 +189,10 @@ class AiReplyResult {
 class LocalAiService {
   static const String assistantName = 'AMAUAi';
 
-  const LocalAiService();
+  LocalAiService({FirebaseAiService? firebaseAiService})
+    : _firebaseAiService = firebaseAiService ?? FirebaseAiService();
+
+  final FirebaseAiService _firebaseAiService;
 
   static List<String> defaultPromptsForRole(String role) {
     switch (role) {
@@ -237,7 +244,8 @@ class LocalAiService {
 
     // Continuation phrases ("tell me more", "what else", "details")
     if (_isContinuation(normalized, tokens) && memory.lastTopic != null) {
-      final replayPrompt = memory.lastCourseCode != null &&
+      final replayPrompt =
+          memory.lastCourseCode != null &&
               (memory.lastTopic == 'schedule' ||
                   memory.lastTopic == 'professor' ||
                   memory.lastTopic == 'roster')
@@ -250,15 +258,20 @@ class LocalAiService {
       );
     }
 
-    final matchedCourse =
-        _findMatchingCourse(normalized, tokens, context.courses);
-    final resolvedCourse = matchedCourse ??
+    final matchedCourse = _findMatchingCourse(
+      normalized,
+      tokens,
+      context.courses,
+    );
+    final resolvedCourse =
+        matchedCourse ??
         (memory.lastCourseCode != null
             ? _findCourseByCode(memory.lastCourseCode!, context.courses)
             : null);
 
     final matchedDay = _extractDay(normalized, tokens);
-    final hasDayShift = matchedDay == null &&
+    final hasDayShift =
+        matchedDay == null &&
         memory.lastDay != null &&
         _matchesAny(normalized, tokens, [
           'what about',
@@ -318,9 +331,19 @@ class LocalAiService {
 
     switch (bestIntent) {
       case 'identity':
+        final isCapabilityQuestion = _matchesAny(normalized, tokens, [
+          'are you smart',
+          'you are smart',
+          'are you intelligent',
+          'you are intelligent',
+          'how smart',
+          'what can you do',
+          'what can you help with',
+        ]);
         return AiReplyResult(
-          reply:
-              'I\'m $assistantName, your campus AI assistant in AMAU Connect. I can help you check schedules, consultation hours, feed advisories, unread chats, and Registrar requests.',
+          reply: isCapabilityQuestion
+              ? 'I can reason over the campus information available to me and help explain, draft, or summarize. I can make mistakes, especially when information is missing. Want to test me with a campus question?'
+              : 'I\'m $assistantName, your campus AI assistant in AMAU Connect. I can help you check schedules, consultation hours, feed advisories, unread chats, and Registrar requests.',
           suggestions: defaultPromptsForRole(context.userRole),
           updatedMemory: memory.copyWith(lastTopic: 'identity'),
         );
@@ -404,10 +427,7 @@ class LocalAiService {
               '• Office of the Registrar: Window 1 & 2 • Mon–Sat, 8:00 AM – 5:00 PM\n'
               '• Dean\'s Office (CCS): 2nd Floor Faculty Room • Mon–Fri, 8:00 AM – 5:00 PM\n'
               '• Guidance & Counseling: Ground Floor Student Services • Mon–Fri, 8:00 AM – 5:00 PM',
-          suggestions: [
-            'Document requirements',
-            'My daily campus briefing',
-          ],
+          suggestions: ['Document requirements', 'My daily campus briefing'],
           updatedMemory: memory.copyWith(lastTopic: 'campus'),
         );
 
@@ -422,12 +442,13 @@ class LocalAiService {
     }
   }
 
-  /// Attempts an offline `flutter_edge_ai` response when a local model is
-  /// loaded; falls back cleanly to [generateReply] if unavailable.
-Future<AiReplyResult> generateHybridReply({
+  /// Uses Firebase AI for generation and labels the deterministic fallback
+  /// when the cloud request cannot be completed.
+  Future<AiReplyResult> generateHybridReply({
     required String prompt,
     required AiCampusContext context,
     AiConversationMemory memory = const AiConversationMemory(),
+    List<AiChatTurn> recentConversation = const [],
   }) async {
     final localResult = generateReply(
       prompt: prompt,
@@ -435,59 +456,133 @@ Future<AiReplyResult> generateHybridReply({
       memory: memory,
     );
 
-    if (localResult.engineUsed != 'Local • Fallback') {
-      return localResult;
-    }
-
     try {
-      final model = await FlutterEdgeAi.getActiveModel(
-        maxTokens: 1024,
+      final reply = await _firebaseAiService.answerCampusQuestion(
+        question: prompt.trim(),
+        campusContext: buildFirebaseContextJson(context, memory: memory),
+        conversationHistoryJson: jsonEncode(
+          recentConversation.reversed
+              .take(6)
+              .toList()
+              .reversed
+              .map(
+                (turn) => {
+                  'role': turn.isUser ? 'user' : 'assistant',
+                  'text': _truncateCampusContextField(turn.text, 500),
+                },
+              )
+              .toList(),
+        ),
       );
-      final chat = await model.openChat();
-      try {
-        final systemPrompt = _buildCompactSystemPrompt(context);
-        await chat.addQueryChunk(
-          Message.text(
-            text: '$systemPrompt\n\nUser question: ${prompt.trim()}',
-            isUser: true,
-          ),
-        );
-        final response = await chat.generateChatResponse();
-        final text = switch (response) {
-          TextResponse(:final token) => token.trim(),
-          _ => '',
-        };
-        if (text.isNotEmpty) {
-          return AiReplyResult(
-            reply: text,
-            suggestions: defaultPromptsForRole(context.userRole),
-            updatedMemory: memory,
-            engineUsed: 'Offline • Edge AI',
-          );
-        }
-      } finally {
-        await chat.close();
-        await model.close();
-      }
-    } catch (_) {
-      // Safe fallback to deterministic local reply when no edge model is installed/loaded.
+      return AiReplyResult(
+        reply: reply,
+        suggestions: localResult.suggestions,
+        updatedMemory: localResult.updatedMemory,
+        engineUsed: 'Firebase AI',
+      );
+    } on FirebaseAIException catch (error) {
+      return _localFallback(localResult, error.message);
+    } on FirebaseException catch (error) {
+      return _localFallback(localResult, error.message ?? error.code);
+    } on StateError catch (error) {
+      return _localFallback(localResult, error.message);
+    }
+  }
+
+  static String buildFirebaseContextJson(
+    AiCampusContext context, {
+    AiConversationMemory memory = const AiConversationMemory(),
+  }) {
+    final requestCounts = <String, int>{};
+    for (final request in context.requests) {
+      final key = '${request.documentType} — ${request.statusLabel}';
+      requestCounts.update(key, (count) => count + 1, ifAbsent: () => 1);
     }
 
-    return localResult;
+    final isRegistrar = context.userRole == 'registrar';
+    return jsonEncode({
+      'date': DateTime.now().toIso8601String().split('T').first,
+      'role': context.userRole,
+      'department': context.department,
+      'conversationMemory': {
+        'lastTopic': memory.lastTopic,
+        'lastCourseCode': memory.lastCourseCode,
+        'lastDay': memory.lastDay,
+        'lastDocumentType': memory.lastDocumentType,
+      },
+      'courses': context.courses
+          .take(20)
+          .map(
+            (course) => {
+              'subjectCode': course.subjectCode,
+              'subjectTitle': course.subjectTitle,
+              'section': course.section,
+              'day': course.dayOfWeek,
+              'time': course.timeSlot,
+              'location': course.isOnCampus ? course.roomOrLink : 'Online',
+              'professor': course.professorName,
+              'consultationHours': course.consultationHours,
+              'enrolledCount': course.enrolledUsns.length,
+            },
+          )
+          .toList(),
+      'feedPosts': context.posts
+          .take(10)
+          .map(
+            (post) => {
+              'department': post.departmentTag,
+              'isOfficialAdvisory': post.isOfficialAdvisory,
+              'content': _truncateCampusContextField(post.content, 1000),
+              'acknowledgedByCurrentUser': post.isAcknowledgedByMe,
+              'pollQuestion': post.pollQuestion == null
+                  ? null
+                  : _truncateCampusContextField(post.pollQuestion!, 300),
+              'pollVoteCount': post.pollTotalVotes,
+            },
+          )
+          .toList(),
+      'channels': context.channels
+          .take(20)
+          .map(
+            (channel) => {
+              'title': channel.title,
+              'unreadCount': channel.unreadCount,
+            },
+          )
+          .toList(),
+      'activeChannel': context.activeChannel?.title,
+      'registrarRequestCounts': requestCounts,
+      'programPopulations': isRegistrar
+          ? context.populations
+                .take(20)
+                .map(
+                  (population) => {
+                    'programCode': population.programCode,
+                    'programName': population.programName,
+                    'totalEnrolled': population.totalEnrolled,
+                  },
+                )
+                .toList()
+          : const [],
+      'totalCampusStudents': isRegistrar ? context.totalCampusStudents : null,
+    });
   }
-  String _buildCompactSystemPrompt(AiCampusContext context) {
-    final coursesSummary = context.courses
-        .take(5)
-        .map((c) =>
-            '${c.subjectCode} (${c.dayOfWeek} ${c.timeSlot}, ${c.roomOrLink}, Prof: ${c.professorName})')
-        .join('; ');
-    final unreadChats =
-        context.channels.fold<int>(0, (sum, c) => sum + c.unreadCount);
 
-    return 'You are $assistantName, campus assistant for AMAU Connect. '
-        'User: ${context.userName} (${context.userRole}, ${context.department}). '
-        'Courses: ${coursesSummary.isEmpty ? 'None' : coursesSummary}. '
-        'Unread chats: $unreadChats. Be concise and helpful.';
+  AiReplyResult _localFallback(AiReplyResult localResult, String error) {
+    final detail = error.trim();
+    return AiReplyResult(
+      reply:
+          'Firebase AI is unavailable${detail.isEmpty ? '' : ' ($detail)'}. '
+          'Here is a local campus-data response instead:\n\n${localResult.reply}',
+      suggestions: localResult.suggestions,
+      updatedMemory: localResult.updatedMemory,
+      engineUsed: localResult.engineUsed,
+    );
+  }
+
+  static String _truncateCampusContextField(String value, int maxLength) {
+    if (value.length <= maxLength) return value;
+    return '${value.substring(0, maxLength)}…';
   }
 
   int _scoreIdentity(String text, Set<String> tokens) {
@@ -495,6 +590,13 @@ Future<AiReplyResult> generateHybridReply({
     if (text.contains('your name') ||
         text.contains('who are you') ||
         text.contains('what are you') ||
+        text.contains('are you smart') ||
+        text.contains('you are smart') ||
+        text.contains('are you intelligent') ||
+        text.contains('you are intelligent') ||
+        text.contains('how smart') ||
+        text.contains('what can you do') ||
+        text.contains('what can you help with') ||
         text.contains('name mo') ||
         text.contains('pangalan mo')) {
       score += 6;
@@ -783,15 +885,15 @@ Future<AiReplyResult> generateHybridReply({
     }
 
     final profLines = context.courses
-        .map((c) =>
-            '• ${c.subjectCode} — ${c.professorName} (${c.consultationHours})')
+        .map(
+          (c) =>
+              '• ${c.subjectCode} — ${c.professorName} (${c.consultationHours})',
+        )
         .join('\n');
     return AiReplyResult(
-      reply: 'Here are your instructors and consultation schedules:\n$profLines',
-      suggestions: [
-        'What is my schedule today?',
-        'Draft consultation message',
-      ],
+      reply:
+          'Here are your instructors and consultation schedules:\n$profLines',
+      suggestions: ['What is my schedule today?', 'Draft consultation message'],
       updatedMemory: memory.copyWith(lastTopic: 'professor'),
     );
   }
@@ -824,15 +926,14 @@ Future<AiReplyResult> generateHybridReply({
 
     if (context.courses.isNotEmpty) {
       final summary = context.courses
-          .map((c) =>
-              '• ${c.subjectCode} (${c.section}): ${c.enrolledUsns.length} USNs • Code: ${c.joinCode}')
+          .map(
+            (c) =>
+                '• ${c.subjectCode} (${c.section}): ${c.enrolledUsns.length} USNs • Code: ${c.joinCode}',
+          )
           .join('\n');
       return AiReplyResult(
         reply: 'Here is the enrollment summary across your classes:\n$summary',
-        suggestions: [
-          'Give my daily briefing',
-          'Draft a class advisory',
-        ],
+        suggestions: ['Give my daily briefing', 'Draft a class advisory'],
         updatedMemory: memory.copyWith(lastTopic: 'roster'),
       );
     }
@@ -875,8 +976,9 @@ Future<AiReplyResult> generateHybridReply({
     }
 
     if (resolvedDay != null) {
-      final dayCourses =
-          context.courses.where((c) => c.dayOfWeek == resolvedDay).toList();
+      final dayCourses = context.courses
+          .where((c) => c.dayOfWeek == resolvedDay)
+          .toList();
       if (dayCourses.isEmpty) {
         return AiReplyResult(
           reply:
@@ -894,8 +996,10 @@ Future<AiReplyResult> generateHybridReply({
       }
 
       final lines = dayCourses
-          .map((c) =>
-              '• ${c.subjectCode} (${c.section}): ${c.timeSlot}\n  ${c.isOnCampus ? 'Room' : 'Link'}: ${c.roomOrLink}')
+          .map(
+            (c) =>
+                '• ${c.subjectCode} (${c.section}): ${c.timeSlot}\n  ${c.isOnCampus ? 'Room' : 'Link'}: ${c.roomOrLink}',
+          )
           .join('\n');
       return AiReplyResult(
         reply: 'Your classes for $resolvedDay:\n$lines',
@@ -920,18 +1024,18 @@ Future<AiReplyResult> generateHybridReply({
     }
 
     final allLines = context.courses
-        .map((c) =>
-            '• ${c.dayOfWeek} • ${c.subjectCode}: ${c.timeSlot} (${c.roomOrLink})')
+        .map(
+          (c) =>
+              '• ${c.dayOfWeek} • ${c.subjectCode}: ${c.timeSlot} (${c.roomOrLink})',
+        )
         .join('\n');
     return AiReplyResult(
       reply: 'Here is your full class schedule:\n$allLines',
-      suggestions: [
-        'Who are my professors?',
-        'Any unread advisories?',
-      ],
+      suggestions: ['Who are my professors?', 'Any unread advisories?'],
       updatedMemory: memory.copyWith(
         lastTopic: 'schedule',
-        lastCourseCode: resolvedCourse?.subjectCode ?? context.courses.first.subjectCode,
+        lastCourseCode:
+            resolvedCourse?.subjectCode ?? context.courses.first.subjectCode,
       ),
     );
   }
@@ -941,7 +1045,9 @@ Future<AiReplyResult> generateHybridReply({
     AiCourseInfo? course,
     AiConversationMemory memory,
   ) {
-    final advisories = context.posts.where((p) => p.isOfficialAdvisory).toList();
+    final advisories = context.posts
+        .where((p) => p.isOfficialAdvisory)
+        .toList();
     final unack = advisories.where((p) => !p.isAcknowledgedByMe).toList();
     final polls = context.posts.where((p) => p.pollQuestion != null).toList();
 
@@ -963,7 +1069,9 @@ Future<AiReplyResult> generateHybridReply({
         buffer.writeln('• ${p.author}: "${_truncate(p.content, 85)}"');
       }
     } else if (advisories.isNotEmpty) {
-      buffer.writeln('Latest Official Campus Advisories (${advisories.length}):');
+      buffer.writeln(
+        'Latest Official Campus Advisories (${advisories.length}):',
+      );
       for (final p in advisories.take(3)) {
         buffer.writeln(
           '• ${p.author} (${p.acknowledgedCount}/${p.totalStudents} ack): "${_truncate(p.content, 75)}"',
@@ -1002,45 +1110,41 @@ Future<AiReplyResult> generateHybridReply({
           : ch.recentMessages.take(4).map((m) => '• $m').join('\n');
       return AiReplyResult(
         reply: 'Recap of ${ch.title} (${ch.subtitle}):\n$msgs',
-        suggestions: [
-          'My daily campus briefing',
-          'What is my schedule today?',
-        ],
+        suggestions: ['My daily campus briefing', 'What is my schedule today?'],
         updatedMemory: memory.copyWith(lastTopic: 'chats'),
       );
     }
 
-    final unreadChannels =
-        context.channels.where((c) => c.unreadCount > 0).toList();
-    final totalUnread =
-        unreadChannels.fold<int>(0, (sum, c) => sum + c.unreadCount);
+    final unreadChannels = context.channels
+        .where((c) => c.unreadCount > 0)
+        .toList();
+    final totalUnread = unreadChannels.fold<int>(
+      0,
+      (sum, c) => sum + c.unreadCount,
+    );
 
     if (unreadChannels.isEmpty) {
       return AiReplyResult(
         reply:
             'You\'re all caught up! You have 0 unread messages across ${context.channels.length} campus chat channels.',
-        suggestions: [
-          'Any unread advisories?',
-          'What is my schedule today?',
-        ],
+        suggestions: ['Any unread advisories?', 'What is my schedule today?'],
         updatedMemory: memory.copyWith(lastTopic: 'chats'),
       );
     }
 
-    final lines = unreadChannels.map((c) {
-      final preview = c.recentMessages.isNotEmpty
-          ? ' — "${_truncate(c.recentMessages.last, 60)}"'
-          : '';
-      return '• ${c.title} (${c.unreadCount} unread)$preview';
-    }).join('\n');
+    final lines = unreadChannels
+        .map((c) {
+          final preview = c.recentMessages.isNotEmpty
+              ? ' — "${_truncate(c.recentMessages.last, 60)}"'
+              : '';
+          return '• ${c.title} (${c.unreadCount} unread)$preview';
+        })
+        .join('\n');
 
     return AiReplyResult(
       reply:
           'You have $totalUnread unread message(s) across ${unreadChannels.length} channel(s):\n$lines',
-      suggestions: [
-        'My daily campus briefing',
-        'Check my Registrar docs',
-      ],
+      suggestions: ['My daily campus briefing', 'Check my Registrar docs'],
       updatedMemory: memory.copyWith(lastTopic: 'chats'),
     );
   }
@@ -1052,8 +1156,15 @@ Future<AiReplyResult> generateHybridReply({
     String? docType,
     AiConversationMemory memory,
   ) {
-    if (_matchesAny(text, tokens, ['requirement', 'how to', 'need for', 'process'])) {
-      final focus = docType != null ? '\n• Focus on $docType: Submit via the Registrar tab and claim with your QR stub at Window 1 & 2.' : '';
+    if (_matchesAny(text, tokens, [
+      'requirement',
+      'how to',
+      'need for',
+      'process',
+    ])) {
+      final focus = docType != null
+          ? '\n• Focus on $docType: Submit via the Registrar tab and claim with your QR stub at Window 1 & 2.'
+          : '';
       return AiReplyResult(
         reply:
             'AMA Cavite Registrar Document Guide (Window 1 & 2, Ara Vista Campus):\n'
@@ -1061,10 +1172,7 @@ Future<AiReplyResult> generateHybridReply({
             '• Exam Permit: Requires verified trimester clearance.\n'
             '• Good Moral Certificate: Requires cleared Registrar status + Guidance endorsement.\n'
             '• Transcript of Records (TOR): Submit request in Registrar tab; processing takes 3–5 working days.$focus',
-        suggestions: [
-          'Check my Registrar docs',
-          'Registrar queue summary',
-        ],
+        suggestions: ['Check my Registrar docs', 'Registrar queue summary'],
         updatedMemory: memory.copyWith(
           lastTopic: 'registrar',
           lastDocumentType: docType,
@@ -1076,10 +1184,7 @@ Future<AiReplyResult> generateHybridReply({
       return AiReplyResult(
         reply:
             'There are currently no document requests in the queue. You can submit a new request anytime under the Registrar tab.',
-        suggestions: [
-          'Document requirements',
-          'Campus USN headcount',
-        ],
+        suggestions: ['Document requirements', 'Campus USN headcount'],
         updatedMemory: memory.copyWith(
           lastTopic: 'registrar',
           lastDocumentType: docType,
@@ -1089,24 +1194,24 @@ Future<AiReplyResult> generateHybridReply({
 
     final userRequests = context.userRole == 'student'
         ? context.requests
-            .where((r) => r.studentUsn == context.userIdOrUsn)
-            .toList()
+              .where((r) => r.studentUsn == context.userIdOrUsn)
+              .toList()
         : context.requests;
-    final listToShow =
-        userRequests.isNotEmpty ? userRequests : context.requests;
+    final listToShow = userRequests.isNotEmpty
+        ? userRequests
+        : context.requests;
 
     final lines = listToShow
         .take(4)
-        .map((r) =>
-            '• ${r.referenceCode} — ${r.documentType} (${r.studentName}): ${r.statusLabel.toUpperCase()}')
+        .map(
+          (r) =>
+              '• ${r.referenceCode} — ${r.documentType} (${r.studentName}): ${r.statusLabel.toUpperCase()}',
+        )
         .join('\n');
 
     return AiReplyResult(
       reply: 'Registrar Document Request Status:\n$lines',
-      suggestions: [
-        'Document requirements',
-        'Campus USN headcount',
-      ],
+      suggestions: ['Document requirements', 'Campus USN headcount'],
       updatedMemory: memory.copyWith(
         lastTopic: 'registrar',
         lastDocumentType: docType,
@@ -1120,14 +1225,19 @@ Future<AiReplyResult> generateHybridReply({
   ) {
     final firstName = _firstNameOf(context.userName);
     final todayShort = _dayAbbrev(DateTime.now().weekday);
-    final todaysClasses =
-        context.courses.where((c) => c.dayOfWeek == todayShort).toList();
-    final unreadChats =
-        context.channels.fold<int>(0, (sum, c) => sum + c.unreadCount);
+    final todaysClasses = context.courses
+        .where((c) => c.dayOfWeek == todayShort)
+        .toList();
+    final unreadChats = context.channels.fold<int>(
+      0,
+      (sum, c) => sum + c.unreadCount,
+    );
 
     if (context.userRole == 'faculty') {
-      final totalEnrolled = context.courses
-          .fold<int>(0, (sum, c) => sum + c.enrolledUsns.length);
+      final totalEnrolled = context.courses.fold<int>(
+        0,
+        (sum, c) => sum + c.enrolledUsns.length,
+      );
       return AiReplyResult(
         reply:
             'Faculty Daily Briefing for $firstName:\n'
@@ -1182,8 +1292,8 @@ Future<AiReplyResult> generateHybridReply({
     final classSummary = todaysClasses.isEmpty
         ? 'No classes scheduled today ($todayShort)'
         : todaysClasses
-            .map((c) => '${c.subjectCode} at ${c.timeSlot}')
-            .join(', ');
+              .map((c) => '${c.subjectCode} at ${c.timeSlot}')
+              .join(', ');
 
     return AiReplyResult(
       reply:
@@ -1216,10 +1326,7 @@ Future<AiReplyResult> generateHybridReply({
         reply:
             'Here is a ready-to-post Registrar notice:\n\n'
             '"ADVISORY: Students requesting Midterm Exam Permits, Good Moral Certificates, or TOR are reminded to settle trimester clearance first. Claim approved documents at Admin Window 1 & 2 (Ara Vista Campus) with your QR stub."',
-        suggestions: [
-          'Registrar queue summary',
-          'Campus USN headcount',
-        ],
+        suggestions: ['Registrar queue summary', 'Campus USN headcount'],
         updatedMemory: memory.copyWith(lastTopic: 'draft'),
       );
     }
@@ -1234,10 +1341,7 @@ Future<AiReplyResult> generateHybridReply({
         reply:
             'Here is a ready-to-post Official Advisory:\n\n'
             '"CLASS ADVISORY ($subjectLabel): Please check our class channel for updated lab instructions and submission guidelines. Kindly click \'Acknowledge Receipt\' below once read."',
-        suggestions: [
-          'Check my class rosters',
-          'Give my faculty briefing',
-        ],
+        suggestions: ['Check my class rosters', 'Give my faculty briefing'],
         updatedMemory: memory.copyWith(
           lastTopic: 'draft',
           lastCourseCode: target?.subjectCode,
@@ -1253,10 +1357,7 @@ Future<AiReplyResult> generateHybridReply({
       reply:
           'Here is a polite consultation message you can send:\n\n'
           '"Good day $prof! I am ${context.userName} (${context.department}, USN ${context.userIdOrUsn}) from your $subj class. May I request a brief consultation during your office hours regarding our current activity? Thank you!"',
-      suggestions: [
-        'Who are my professors?',
-        'My daily campus briefing',
-      ],
+      suggestions: ['Who are my professors?', 'My daily campus briefing'],
       updatedMemory: memory.copyWith(
         lastTopic: 'draft',
         lastCourseCode: target?.subjectCode,
@@ -1278,17 +1379,16 @@ Future<AiReplyResult> generateHybridReply({
     }
 
     final breakdown = context.populations
-        .map((p) =>
-            '• ${p.programCode} (${p.programName}): ${p.totalEnrolled} USNs')
+        .map(
+          (p) =>
+              '• ${p.programCode} (${p.programName}): ${p.totalEnrolled} USNs',
+        )
         .join('\n');
 
     return AiReplyResult(
       reply:
           'AMA Cavite Verified Population (${context.totalCampusStudents} Total Active USNs):\n$breakdown',
-      suggestions: [
-        'Registrar queue summary',
-        'My daily campus briefing',
-      ],
+      suggestions: ['Registrar queue summary', 'My daily campus briefing'],
       updatedMemory: memory.copyWith(lastTopic: 'population'),
     );
   }
